@@ -26,7 +26,11 @@ fn main() {
         let mut extras=std::env::vars_os().filter_map(|(k,_)|k.into_string().ok()).filter(|k|k.starts_with("CARGO_FEATURE_")&&!matches!(k.as_str(),"CARGO_FEATURE_QA_CARTOGRAPHY_APP_CRAFT"|"CARGO_FEATURE_RENDER"|"CARGO_FEATURE_QA_ITEM_COMPONENTS_LIVE")).collect::<Vec<_>>();
         extras.sort();assert!(extras.is_empty(),"MGC craft/use App is an exclusive no-default profile; conflicting {:?}",extras);
     }
-    if std::env::var_os("CARGO_FEATURE_QA_CARTOGRAPHY_TABLE_NATIVE_APP").is_some(){
+    if std::env::var_os("CARGO_FEATURE_QA_CARTOGRAPHY_TABLE_NATIVE_ZOOM").is_some(){
+        let mut extras=std::env::vars_os().filter_map(|(k,_)|k.into_string().ok()).filter(|k|k.starts_with("CARGO_FEATURE_")&&!matches!(k.as_str(),"CARGO_FEATURE_QA_CARTOGRAPHY_TABLE_NATIVE_ZOOM"|"CARGO_FEATURE_QA_CARTOGRAPHY_TABLE_NATIVE_APP"|"CARGO_FEATURE_QA_ITEM_COMPONENTS_LIVE"|"CARGO_FEATURE_RENDER")).collect::<Vec<_>>();
+        extras.sort();assert!(extras.is_empty(),"MCZ native zoom is an exclusive no-default profile; conflicting {:?}",extras);
+    }
+    if std::env::var_os("CARGO_FEATURE_QA_CARTOGRAPHY_TABLE_NATIVE_APP").is_some()&&std::env::var_os("CARGO_FEATURE_QA_CARTOGRAPHY_TABLE_NATIVE_ZOOM").is_none(){
         let mut extras=std::env::vars_os().filter_map(|(k,_)|k.into_string().ok()).filter(|k|k.starts_with("CARGO_FEATURE_")&&!matches!(k.as_str(),"CARGO_FEATURE_QA_CARTOGRAPHY_TABLE_NATIVE_APP"|"CARGO_FEATURE_QA_CARTOGRAPHY_TABLE_NATIVE_DURABLE"|"CARGO_FEATURE_RENDER")).collect::<Vec<_>>();
         extras.sort();assert!(extras.is_empty(),"MCT transient table App is an exclusive no-default profile; conflicting {:?}",extras);
     }

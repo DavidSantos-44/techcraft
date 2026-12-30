@@ -146,9 +146,9 @@ fn mct_registry_holes_and_signed_origin(){
 // MCD: the ordinary body never contains private block or item IDs. It is
 // exactly the canonical already-debited ordinary projection; only the
 // bounded typed envelope distinguishes stock A from placed B.
-#[cfg(feature="qa-cartography-table-native-durable")]
+#[cfg(any(feature="qa-cartography-table-native-durable",feature="qa-cartography-table-native-zoom"))]
 pub(crate) const DURABLE_MARKED:u32=u32::from_le_bytes(*b"MCO2");
-#[cfg(feature="qa-cartography-table-native-durable")]
+#[cfg(any(feature="qa-cartography-table-native-durable",feature="qa-cartography-table-native-zoom"))]
 fn durable_encode(plain:&[u8],stage:u8,prior:&str)->Result<Vec<u8>,String>{
     let witness=witness()?;
     if plain!=witness.plain||stage>1||prior.len()!=64{return Err("MCD noncanonical ordinary projection".into());}
@@ -165,15 +165,15 @@ fn durable_encode(plain:&[u8],stage:u8,prior:&str)->Result<Vec<u8>,String>{
     if out.len()!=238{return Err("MCD typed header length".into());}
     out.extend(marked);out.extend(b"MCDF");out.extend(crc(&out).to_le_bytes());Ok(out)
 }
-#[cfg(feature="qa-cartography-table-native-durable")]
+#[cfg(any(feature="qa-cartography-table-native-durable",feature="qa-cartography-table-native-zoom"))]
 fn durable_expected(stage:u8)->Result<Vec<u8>,String>{
     let plain=witness()?.plain;
     let a=durable_encode(&plain,0,&"0".repeat(64))?;
     match stage{0=>Ok(a),1=>durable_encode(&plain,1,&crate::updater::sha256_hex(&a)),_=>Err("MCD bad stage".into())}
 }
-#[cfg(feature="qa-cartography-table-native-durable")]
+#[cfg(any(feature="qa-cartography-table-native-durable",feature="qa-cartography-table-native-zoom"))]
 pub(crate) struct DurableLoaded{pub initial:Initial,pub stage:u8}
-#[cfg(feature="qa-cartography-table-native-durable")]
+#[cfg(any(feature="qa-cartography-table-native-durable",feature="qa-cartography-table-native-zoom"))]
 pub(crate) fn durable_open(bytes:&[u8],permit:&crate::launch_root::cartography_table_native::Permit)->Result<DurableLoaded,String>{
     if bytes.len()>MAX||bytes.len()<246||&bytes[..4]!=b"MCT2"||&bytes[bytes.len()-8..bytes.len()-4]!=b"MCDF"||!crc_ok(bytes){return Err("MCD envelope".into());}
     let stage=bytes[6];
@@ -209,7 +209,7 @@ pub(crate) fn durable_committed_bytes(plain:&[u8],receipt:&DurableReceipt,prior:
     let b=durable_encode(plain,1,prior)?;
     if b!=durable_expected(1)?{return Err("MCD committed exact witness".into());}Ok(b)
 }
-#[cfg(feature="qa-cartography-table-native-durable")]
+#[cfg(any(feature="qa-cartography-table-native-durable",feature="qa-cartography-table-native-zoom"))]
 pub(crate) fn durable_weather()->Result<crate::weather::Weather,String>{
     Ok(save::game_from_bytes(&witness()?.plain).map_err(|e|e.to_string())?.weather)
 }

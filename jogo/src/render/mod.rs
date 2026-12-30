@@ -198,6 +198,7 @@ mod dispenser_ui;
 #[cfg(all(feature="qa-stonecutter-core",any(test,feature="qa-stonecutter-runtime")))]
 mod stonecutter_qa_ui;
 #[cfg(feature="qa-cartography-table-native-app")] pub(crate) mod cartography_table_native_app;
+#[cfg(feature="qa-cartography-table-native-zoom")] pub(crate) mod cartography_table_zoom_app;
 #[cfg(feature="qa-stonecutter-runtime")]
 pub use stonecutter_qa_ui::stonecutter_process_proof;
 #[cfg(feature="qa-stonecutter-native")]pub use stonecutter_qa_ui::native_stonecutter_process_proof;
@@ -918,6 +919,8 @@ struct Gfx {
     map_app_overlay:Option<map_app_readonly::Overlay>,
     #[cfg(feature="qa-cartography-table-native-app")] mct_capture_requested:bool,
     #[cfg(feature="qa-cartography-table-native-app")] mct_capture_result:Option<Result<cartography_table_native_app::CaptureReport,String>>,
+    #[cfg(feature="qa-cartography-table-native-zoom")] mcz_capture_requested:bool,
+    #[cfg(feature="qa-cartography-table-native-zoom")] mcz_capture_result:Option<Result<String,String>>,
     #[cfg(feature="qa-end-panorama")]
     scenic_reported:bool,
     #[cfg(feature="qa-end-panorama")]
@@ -2014,6 +2017,8 @@ impl Gfx {
             map_app_overlay:None,
             #[cfg(feature="qa-cartography-table-native-app")] mct_capture_requested:false,
             #[cfg(feature="qa-cartography-table-native-app")] mct_capture_result:None,
+            #[cfg(feature="qa-cartography-table-native-zoom")] mcz_capture_requested:false,
+            #[cfg(feature="qa-cartography-table-native-zoom")] mcz_capture_result:None,
             #[cfg(feature="qa-end-panorama")]
             scenic_reported:false,
             #[cfg(feature="qa-end-panorama")]
@@ -2674,6 +2679,11 @@ impl Gfx {
                 Ok(c)=>Some(c),Err(e)=>{overlay.failure=Some(e);return stats;}
             }
         }else{None};
+        #[cfg(feature="qa-cartography-table-native-zoom")]
+        let mcz_capture=if self.mcz_capture_requested{
+            self.mcz_capture_requested=false;
+            match cartography_table_zoom_app::Capture::begin(&self.device,&mut encoder,&frame.texture,self.config.width,self.config.height){Ok(c)=>Some(c),Err(e)=>{self.mcz_capture_result=Some(Err(e));None}}
+        }else{None};
         #[cfg(feature="qa-cartography-table-native-app")]
         let mct_capture=if self.mct_capture_requested{
             self.mct_capture_requested=false;
@@ -2695,6 +2705,8 @@ impl Gfx {
             }else{None}
         };
         self.queue.submit([encoder.finish()]);
+        #[cfg(feature="qa-cartography-table-native-zoom")]
+        if let Some(capture)=mcz_capture{self.mcz_capture_result=Some(capture.finish(&self.device));}
         #[cfg(feature="qa-cartography-table-native-app")]
         if let Some(capture)=mct_capture{self.mct_capture_result=Some(capture.finish(&self.device));}
         #[cfg(any(feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
@@ -2761,6 +2773,7 @@ struct App {
     #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
     map_live_session:Option<map_app_readonly::Session>,
     #[cfg(feature="qa-cartography-table-native-app")] mct_session:Option<cartography_table_native_app::Session>,
+    #[cfg(feature="qa-cartography-table-native-zoom")] mcz_session:Option<cartography_table_zoom_app::Session>,
     #[cfg(all(test,feature="qa-cartography-map2-app"))]
     map2_session:Option<cartography_app_qa::Session>,
     #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
@@ -3284,6 +3297,7 @@ impl App {
             #[cfg(any(feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
             map_live_session:None,
             #[cfg(feature="qa-cartography-table-native-app")] mct_session:None,
+            #[cfg(feature="qa-cartography-table-native-zoom")] mcz_session:None,
             #[cfg(all(test,feature="qa-cartography-map2-app"))]
             map2_session:None,
             #[cfg(any(all(test,feature="qa-composter-app"),feature="qa-composter-runtime"))]
@@ -6854,6 +6868,8 @@ impl App {
         #[cfg(not(feature="qa-player-snowball-runtime"))] {false}
     }
     fn use_right(&mut self, initial_click: bool) {
+        #[cfg(feature="qa-cartography-table-native-zoom")]
+        if self.mcz_session.is_some()&&!self.mcz_right_preflight(initial_click){return;}
         #[cfg(feature="qa-cartography-table-native-app")]
         if self.mct_session.is_some()&&!self.mct_preflight_right(initial_click){return;}
         #[cfg(feature="qa-cartography-app-live-craft")]
@@ -8037,6 +8053,8 @@ impl App {
                     }
                     return;
                 }
+                #[cfg(feature="qa-cartography-table-native-zoom")]
+                if self.mcz_session.is_some()&&hit.id==crate::cartography_table_native::BLOCK{self.mcz_open_menu(hit);return;}
                 #[cfg(feature="qa-cartography-table-native-app")]
                 if self.mct_session.is_some()&&hit.id==crate::cartography_table_native::BLOCK{self.mct_open_menu(hit);return;}
                 if hit.id == CRAFTING_TABLE {
@@ -9887,6 +9905,8 @@ impl App {
     /// título/configurações chamam set_grab(false) por cima, e fora
     /// do Playing nem recaptura (mouse livre nos menus).
     fn close_ui(&mut self) {
+        #[cfg(feature="qa-cartography-table-native-zoom")]
+        if self.mcz_menu_active()&&!self.mcz_close_preflight(){return;}
         #[cfg(feature="qa-cartography-table-native-app")] self.mct_close_menu();
         #[cfg(feature="qa-cartography-app-live-craft")]
         if self.map_live_session.is_some()&&self.ui_open&&!self.mlc_close_preflight(){return;}
@@ -11036,6 +11056,8 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        #[cfg(feature="qa-cartography-table-native-zoom")]
+        if self.mcz_menu_active(){self.mcz_click(right_button);return;}
         #[cfg(feature="qa-cartography-table-native-app")]
         if self.mct_menu_active(){self.mct_refuse_menu_click();return;}
         #[cfg(all(test,feature="qa-cartography-map2-app"))]
@@ -12267,6 +12289,8 @@ impl App {
     fn save_game_with_new_city(
         &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
     ) -> bool {
+        #[cfg(feature="qa-cartography-table-native-zoom")]
+        if self.mcz_session.is_some(){if new_city.is_some(){println!("MCZ_SAVE_REFUSED foreign city");return false;}return self.mcz_save();}
         #[cfg(feature="qa-cartography-table-native-durable")]
         if self.mcd_is_durable(){if new_city.is_some(){println!("MCD_SAVE_REFUSED foreign city");return false;}return self.mcd_save();}
         #[cfg(feature="qa-cartography-table-native-app")]
@@ -18698,7 +18722,9 @@ impl ApplicationHandler for App {
             window.scale_factor()
         ));
         crate::diag::set_stage("gpu: inicializando (DX12, Vulkan, OpenGL/GL)");
-        #[cfg(feature="qa-cartography-table-native-app")]
+        #[cfg(feature="qa-cartography-table-native-zoom")]
+        let created_gfx=Gfx::new(window,self.mcz_session.as_ref().map(|s|(&self.items,s.cap.permit())).or_else(||self.mct_session.as_ref().map(|s|(&self.items,s.cap.permit()))));
+        #[cfg(all(feature="qa-cartography-table-native-app",not(feature="qa-cartography-table-native-zoom")))]
         let created_gfx=Gfx::new(window,self.mct_session.as_ref().map(|s|(&self.items,s.cap.permit())));
         #[cfg(not(feature="qa-cartography-table-native-app"))]
         let created_gfx=Gfx::new(window);
@@ -19120,7 +19146,8 @@ impl ApplicationHandler for App {
                 // tela. (Antes o poll morava dentro de update(), que
                 // só roda jogando: na tela inicial o manifesto nunca
                 // era coletado e o botão ATUALIZAR nunca nascia.)
-                #[cfg(feature="qa-cartography-table-native-app")] let mct_transient=self.mct_session.is_some();
+                #[cfg(feature="qa-cartography-table-native-zoom")] let mct_transient=self.mct_session.is_some()||self.mcz_session.is_some();
+                #[cfg(all(feature="qa-cartography-table-native-app",not(feature="qa-cartography-table-native-zoom")))] let mct_transient=self.mct_session.is_some();
                 #[cfg(not(feature="qa-cartography-table-native-app"))] let mct_transient=false;
                 if !mct_transient{self.poll_updater();}
                 self.compass_frame.set(None);
@@ -19556,6 +19583,8 @@ impl ApplicationHandler for App {
                         )).unwrap_or_else(||build_enchant_ui(
                             aspect,&layout,&inventory_views,item,lapis,&option_views,power,cursor,self.mouse_ndc,
                         ))
+                    } else if self.mcz_menu_active(){
+                        self.mcz_menu_vertices(aspect)
                     } else if self.mct_menu_active(){
                         self.mct_menu_vertices(aspect)
                     } else if self.grindstone_qa_open(){
@@ -20171,8 +20200,10 @@ impl ApplicationHandler for App {
                         + t_scene_end.duration_since(t_scene_after)
                     ).as_secs_f32() * 1000.0;
                     let t_draw = Instant::now();
+                    #[cfg(feature="qa-cartography-table-native-zoom")] let mcz_capture_requested=self.mcz_session.as_ref().is_some_and(|s|s.wants_capture());
                     #[cfg(feature="qa-cartography-table-native-app")] let mct_capture_requested=self.mct_session.as_ref().is_some_and(|s|s.wants_capture());
                     if let Some(gfx) = &mut self.gfx {
+                        #[cfg(feature="qa-cartography-table-native-zoom")] {gfx.mcz_capture_requested=mcz_capture_requested;}
                         #[cfg(feature="qa-cartography-table-native-app")] {gfx.mct_capture_requested=mct_capture_requested;}
                         self.last_draw = gfx.draw(
                             &uniforms,
@@ -29799,4 +29830,10 @@ fn feedback_atlas_saturated_adapter_reserves_entities_and_actual_app_fallback(){
 impl App {
     #[inline(always)] fn mct_menu_active(&self)->bool{false}
     #[inline(always)] fn mct_menu_vertices(&self,_aspect:f32)->Vec<HudVertex>{Vec::new()}
+}
+
+#[cfg(not(feature="qa-cartography-table-native-zoom"))]
+impl App{
+    #[inline(always)] fn mcz_menu_active(&self)->bool{false}
+    #[inline(always)] fn mcz_menu_vertices(&self,_aspect:f32)->Vec<HudVertex>{Vec::new()}
 }

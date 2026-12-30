@@ -2159,6 +2159,13 @@ impl ItemRegistry {
         r.defs.push(crate::cartography_table_native::item_def());Ok(r)
     }
 
+    #[cfg(feature="qa-cartography-table-native-zoom")]
+    pub(crate) fn mcz_private(permit:&crate::launch_root::cartography_table_native::Permit)->Result<(Self,crate::cartography_item_carrier::MapItemIds),String>{
+        let mut r=Self::mct_private(permit)?;let template=*r.get(ITEM_PAPER).ok_or("MCZ paper template")?;
+        let ids=crate::cartography_item_carrier::MapItemIds{filled:ItemId(65000),empty:ItemId(65001),glass_pane:None};
+        for(id,name)in [(ids.filled,"QA native filled map"),(ids.empty,"QA native blank map")]{if r.get(id).is_some(){return Err("MCZ map reservation".into());}r.defs.push(ItemDef{id,name,..template});}
+        Ok((r,ids))
+    }
     pub fn get(&self, id: ItemId) -> Option<&ItemDef> {
         self.defs.iter().find(|d| d.id == id)
     }
@@ -2386,13 +2393,13 @@ impl ItemComponents{
     pub(crate) fn skeleton_gear(self)->Option<(crate::horse::skeleton_equipment::Gear,crate::horse::skeleton_equipment::Levels)>{crate::horse::skeleton_equipment::decode_gear_component(self.0)}
     /// Map2 tag6 exists only in the detached test fixture. Tag4 and tag5
     /// stay owned by skeleton gear. Never a production item payload.
-    #[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
+    #[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-zoom"))]
     pub(crate) fn map_for_id(id:crate::cartography_core::MapId)->Option<Self>{
         let raw=id.value().to_le_bytes();(raw[3]==0).then(||Self([6,raw[0],raw[1],raw[2]]))
     }
-    #[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
+    #[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-zoom"))]
     pub(crate) fn map_payload(self)->Option<[u8;4]>{(self.0[0]==6).then_some(self.0)}
-    #[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
+    #[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-zoom"))]
     pub(crate) fn restore_map(core:ItemStack,b:[u8;4],filled:ItemId,items:&ItemRegistry,store:&crate::cartography_core::MapStore)->Option<ItemStack>{
         if b[0]!=6||core.item!=filled||!persistable_stack(core,items)||core.durability.is_some()||!core.enchants.is_empty()
             ||core.name.is_some()||core.trim.is_some()||core.shulker_box.is_some()||core.hive_payload.is_some()||core.fish_bucket_health.is_some(){return None;}

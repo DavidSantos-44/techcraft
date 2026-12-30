@@ -167,3 +167,7 @@ impl Capability{
         self.mcd_recheck(false).map_err(|e|format!("POST_RENAME {e}"))?;Ok(())
     }
 }
+
+#[cfg(feature="qa-cartography-table-native-zoom")]
+#[path="cartography_table_zoom.rs"]
+pub mod zoom;

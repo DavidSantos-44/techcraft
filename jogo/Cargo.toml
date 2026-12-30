@@ -110,6 +110,7 @@ qa-cartography-app-live = ["render","qa-item-components-live","qa-native-world-c
 qa-cartography-app-live-craft = ["render","qa-item-components-live","qa-native-world-clock"]
 qa-cartography-table-native-app = ["render"]
 qa-cartography-table-native-durable = ["qa-cartography-table-native-app"]
+qa-cartography-table-native-zoom = ["qa-cartography-table-native-app","qa-item-components-live"]
 # Detached map transaction proof; modules exist only under cfg(test).
 qa-cartography-table-session = []
 qa-cartography-map2-app = ["qa-cartography-table-session","qa-item-components-live","render"]
@@ -865,3 +866,7 @@ required-features = ["qa-cartography-app-craft"]
 [[example]]
 name = "map_exploration_author"
 required-features = ["qa-cartography-app-exploration"]
+
+[[example]]
+name = "cartography_native_table_zoom_author"
+required-features = ["qa-cartography-table-native-zoom"]

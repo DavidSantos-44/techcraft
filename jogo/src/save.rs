@@ -10054,5 +10054,5 @@ fn approved_g56_horse_brasa_clock_cat_hopper_composter_combined_archive(){
     println!("G56_HLF1_BRASA_NWC1_HCT1_HPC1_CMP1_MIXED_OK versions=6 horse=1 clock=1 cat=1 oriented=1 five_slots=1 charged=1 exact_reencode=1");
 }
 
-#[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft"))]
+#[cfg(any(all(test,feature="qa-cartography-map2-app"),feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly",feature="qa-cartography-app-transaction",feature="qa-cartography-app-craft",feature="qa-cartography-app-exploration",feature="qa-cartography-app-live",feature="qa-cartography-app-live-craft",feature="qa-cartography-table-native-zoom"))]
 pub(crate) mod cartography_native_qa;

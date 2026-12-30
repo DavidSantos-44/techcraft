@@ -316,6 +316,13 @@ impl ChunkStreamer {
         self.active.insert(cp);true
     }
 
+    #[cfg(feature="qa-cartography-table-native-zoom")]
+    pub(crate) fn activate_mcz_resident(&mut self,world:&World,cap:&crate::launch_root::cartography_table_native::zoom::Capability)->bool{
+        let cp=crate::cartography_table_native::CP;
+        if cap.recheck().is_err()||!self.active.is_empty()||!self.loading.is_empty()||!self.pending.is_empty()
+            ||self.center.is_some()||self.focus.is_some()||!crate::cartography_table_native::world_shape(world,true)||world.chunk(cp).is_none(){return false;}
+        self.active.insert(cp);true
+    }
     pub fn config(&self) -> StreamConfig {
         self.config
     }

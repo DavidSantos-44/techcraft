@@ -2263,7 +2263,7 @@ impl World{
 // Exclusive MCD read-only ordinary projection. Exhaustive literal over all
 // 51 active World fields; adding an active field must break this compile,
 // not silently omit a new persistent claim. Do not mutate the live World.
-#[cfg(feature="qa-cartography-table-native-durable")]
+#[cfg(any(feature="qa-cartography-table-native-durable",feature="qa-cartography-table-native-zoom"))]
 impl World{
     pub(crate) fn mcd_plain_projection(&self,_permit:&crate::launch_root::cartography_table_native::Permit)->Result<Self,String>{
         use crate::cartography_table_native as t;

@@ -19,10 +19,10 @@ pub(crate) const APP_MARK:[(IVec3,crate::block::BlockId);3]=[
     (IVec3::new(2,149,1),crate::block::SAND),
     (IVec3::new(3,149,1),crate::block::DEEPSLATE)];
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum Scope{App,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))] GraphicsRuntime,#[cfg(feature="qa-cartography-app-transaction")] GraphicsTransaction,#[cfg(feature="qa-cartography-app-craft")] GraphicsCraft,#[cfg(feature="qa-cartography-app-exploration")] GraphicsExploration,#[cfg(feature="qa-cartography-app-live")] GraphicsLive,#[cfg(feature="qa-cartography-app-live-craft")] GraphicsLiveCraft}
+enum Scope{App,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))] GraphicsRuntime,#[cfg(feature="qa-cartography-app-transaction")] GraphicsTransaction,#[cfg(feature="qa-cartography-app-craft")] GraphicsCraft,#[cfg(feature="qa-cartography-app-exploration")] GraphicsExploration,#[cfg(feature="qa-cartography-app-live")] GraphicsLive,#[cfg(feature="qa-cartography-app-live-craft")] GraphicsLiveCraft,#[cfg(feature="qa-cartography-table-native-zoom")] GraphicsNativeTableZoom}
 impl Scope{
-    fn seed(self)->u64{match self{Self::App=>APP_SEED,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>GRAPHICS_SEED,#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>TX_SEED,#[cfg(feature="qa-cartography-app-craft")]Self::GraphicsCraft=>MC_SEED,#[cfg(feature="qa-cartography-app-exploration")]Self::GraphicsExploration=>ME_SEED,#[cfg(feature="qa-cartography-app-live")]Self::GraphicsLive=>ML_SEED,#[cfg(feature="qa-cartography-app-live-craft")]Self::GraphicsLiveCraft=>MLC_SEED}}
-    fn world(self,w:&World)->bool{match self{Self::App=>app_world_scope(w),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>graphics_world_scope(w),#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>tx_world_scope(w),#[cfg(feature="qa-cartography-app-craft")]Self::GraphicsCraft=>mc_world_scope(w),#[cfg(feature="qa-cartography-app-exploration")]Self::GraphicsExploration=>me_world_scope(w),#[cfg(feature="qa-cartography-app-live")]Self::GraphicsLive=>ml_world_scope(w),#[cfg(feature="qa-cartography-app-live-craft")]Self::GraphicsLiveCraft=>mlc_world_scope(w)}}
+    fn seed(self)->u64{match self{Self::App=>APP_SEED,#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>GRAPHICS_SEED,#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>TX_SEED,#[cfg(feature="qa-cartography-app-craft")]Self::GraphicsCraft=>MC_SEED,#[cfg(feature="qa-cartography-app-exploration")]Self::GraphicsExploration=>ME_SEED,#[cfg(feature="qa-cartography-app-live")]Self::GraphicsLive=>ML_SEED,#[cfg(feature="qa-cartography-app-live-craft")]Self::GraphicsLiveCraft=>MLC_SEED,#[cfg(feature="qa-cartography-table-native-zoom")]Self::GraphicsNativeTableZoom=>crate::cartography_table_native::SEED}}
+    fn world(self,w:&World)->bool{match self{Self::App=>app_world_scope(w),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Self::GraphicsRuntime=>graphics_world_scope(w),#[cfg(feature="qa-cartography-app-transaction")]Self::GraphicsTransaction=>tx_world_scope(w),#[cfg(feature="qa-cartography-app-craft")]Self::GraphicsCraft=>mc_world_scope(w),#[cfg(feature="qa-cartography-app-exploration")]Self::GraphicsExploration=>me_world_scope(w),#[cfg(feature="qa-cartography-app-live")]Self::GraphicsLive=>ml_world_scope(w),#[cfg(feature="qa-cartography-app-live-craft")]Self::GraphicsLiveCraft=>mlc_world_scope(w),#[cfg(feature="qa-cartography-table-native-zoom")]Self::GraphicsNativeTableZoom=>crate::cartography_table_native::world_shape(w,false)}}
 }
 pub(crate) fn app_world_scope(w:&World)->bool{
     w.seed==APP_SEED&&w.dimension==Dimension::Overworld&&APP_MARK.iter().all(|&(p,b)|w.is_resident(p)&&w.get_block(p)==b)
@@ -162,6 +162,8 @@ fn validate_for(native:&[u8],maps:&MapStore,rows:&Rows,total_drops:usize,registr
     if expected==Scope::GraphicsLive{ml_validate(&g,maps,rows,total_drops,registry,ids)?;}
     #[cfg(feature="qa-cartography-app-live-craft")]
     if expected==Scope::GraphicsLiveCraft{mlc_validate(&g,maps,rows,total_drops,registry,ids)?;}
+    #[cfg(feature="qa-cartography-table-native-zoom")]
+    if expected==Scope::GraphicsNativeTableZoom{mcz_validate(native,maps,rows,total_drops,registry,ids)?;}
     if g.base_seed!=expected.seed()||!expected.world(&g.world)||g.dimension!=Dimension::Overworld||!no_private_native(&g,native){return Err(invalid());}
     let mut private_drops=BTreeMap::new();
     for(&key,row) in rows{
@@ -326,7 +328,7 @@ pub(crate) fn app_room_path(root:&Path)->Option<PathBuf>{
 struct Session{root:PathBuf,path:PathBuf,old_hash:String,scope:Scope}
 impl Session{
     fn path(root:&Path,scope:Scope)->Option<PathBuf>{
-        match scope{Scope::App=>app_room_path(root),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Scope::GraphicsRuntime=>None,#[cfg(feature="qa-cartography-app-transaction")]Scope::GraphicsTransaction=>None,#[cfg(feature="qa-cartography-app-craft")]Scope::GraphicsCraft=>None,#[cfg(feature="qa-cartography-app-exploration")]Scope::GraphicsExploration=>None,#[cfg(feature="qa-cartography-app-live")]Scope::GraphicsLive=>None,#[cfg(feature="qa-cartography-app-live-craft")]Scope::GraphicsLiveCraft=>None}
+        match scope{Scope::App=>app_room_path(root),#[cfg(any(feature="qa-cartography-graphics-runtime",feature="qa-cartography-app-readonly"))]Scope::GraphicsRuntime=>None,#[cfg(feature="qa-cartography-app-transaction")]Scope::GraphicsTransaction=>None,#[cfg(feature="qa-cartography-app-craft")]Scope::GraphicsCraft=>None,#[cfg(feature="qa-cartography-app-exploration")]Scope::GraphicsExploration=>None,#[cfg(feature="qa-cartography-app-live")]Scope::GraphicsLive=>None,#[cfg(feature="qa-cartography-app-live-craft")]Scope::GraphicsLiveCraft=>None,#[cfg(feature="qa-cartography-table-native-zoom")]Scope::GraphicsNativeTableZoom=>None}
     }
     fn read(path:&Path)->Result<Vec<u8>,SaveError>{
         if !real(path,false)||fs::metadata(path)?.len()>MAX_FILE as u64{return Err(invalid());}
@@ -1040,4 +1042,139 @@ fn mlc_native_corridor_independent_motion_and_unknown(){
     let before=maps.encode();assert!(!raster.tick(&mut maps,id,w,-60.5,2.5,false,true).unwrap().stepped);assert_eq!(raster.step(id),32);assert_eq!(maps.encode(),before);
     assert_eq!(mlc_witnesses(&outer,&reg,ids,&permit).unwrap().0,native);assert_eq!(w.chunk_count(),9);
     println!("MLC_CORRIDOR_REFERENCE_OK resident=9 far_before=0 far_after=46 unknown_refused={unknown} nonresident={unloaded} inactive=1 native_exact=1");
+}
+
+
+// MCZ uses the identical old MCQ2/MQO2 envelope. The native body is
+// ALWAYS ordinary AIR at the one table cell; external immutable, actual
+// native MCD B establishes the table carrier. No new disk tag/registry.
+#[cfg(feature="qa-cartography-table-native-zoom")]
+pub(crate) const MCZ_TABLE_SHA:&str="dd1fcf3d1862682b9df8195c2b69e6698d220d81884ea693cdaade3818427c67";
+#[cfg(feature="qa-cartography-table-native-zoom")]
+pub(crate) const MCZ_INITIAL_SHA:&str="2404e1cbc6f9a4ec25302f9eb472c5720f08e7e6c4e6ad34f23a057b78629b42";
+#[cfg(feature="qa-cartography-table-native-zoom")]
+pub(crate) fn mcz_expected_maps(stage:u8)->Result<MapStore,SaveError>{
+    use crate::cartography_core::{MapSpec,MapTracking};
+    if stage>1{return Err(invalid());}
+    let mut maps=MapStore::default();let id=maps.create_empty_map_at(5,5,Dimension::Overworld).map_err(|_|invalid())?;
+    maps.update_color(id,Dimension::Overworld,63,64,4).map_err(|_|invalid())?;
+    maps.update_color(id,Dimension::Overworld,64,64,46).map_err(|_|invalid())?;
+    let source=maps.get(id).ok_or_else(invalid)?;
+    if id.value()!=0||source.spec()!=(MapSpec{center_x:0,center_z:0,dimension:Dimension::Overworld,scale:0})||source.tracking()!=MapTracking::ORDINARY||source.locked(){return Err(invalid());}
+    if stage==1{
+        let result=maps.create_with_tracking(MapSpec{center_x:64,center_z:64,dimension:Dimension::Overworld,scale:1},MapTracking::ORDINARY).map_err(|_|invalid())?;
+        if result.value()!=1||maps.get(result).is_none_or(|m|m.locked()||m.colors().iter().any(|&c|c!=0)){return Err(invalid());}
+    }
+    Ok(maps)
+}
+#[cfg(feature="qa-cartography-table-native-zoom")]
+pub(crate) fn mcz_expected_plain(stage:u8)->Result<Vec<u8>,SaveError>{
+    if stage>1{return Err(invalid());}
+    let baseline=crate::cartography_table_native::author("plain").map_err(|_|invalid())?;
+    let mut g=game_from_bytes(&baseline)?;
+    if !crate::cartography_table_native::world_shape(&g.world,false){return Err(invalid());}
+    let reg=ItemRegistry::new();let player=g.player.as_mut().ok_or_else(invalid)?;
+    if player.survival.inventory.slots[0].is_some()||player.survival.inventory.slots[1]!=Some(ItemStack::new(&reg,crate::item::ITEM_STONE,1))
+        ||player.survival.inventory.slots[2..].iter().any(Option::is_some){return Err(invalid());}
+    player.survival.inventory.slots[2]=player.survival.inventory.slots[1];
+    player.survival.inventory.slots[1]=(stage==0).then(||ItemStack::new(&reg,crate::item::ITEM_PAPER,1));
+    Ok(game_to_bytes(&g.world,Some(player),&g.furnaces))
+}
+#[cfg(feature="qa-cartography-table-native-zoom")]
+fn mcz_validate(native:&[u8],maps:&MapStore,rows:&Rows,total:usize,registry:&ItemRegistry,ids:MapItemIds)->Result<(),SaveError>{
+    let stage=match maps.len(){1=>0,2=>1,_=>return Err(invalid())};
+    if native!=mcz_expected_plain(stage)?.as_slice()||maps!=&mcz_expected_maps(stage)?||rows.len()!=1||total!=0{return Err(invalid());}
+    let row=rows.get(&Key::Inventory(0)).ok_or_else(invalid)?;
+    let id=maps.id_from_value(u32::from(stage)).ok_or_else(invalid)?;
+    if row.drop.is_some()||row.stack!=ids.filled_stack(id,NonZeroU8::new(1).unwrap(),maps,registry).map_err(|_|invalid())?{return Err(invalid());}
+    Ok(())
+}
+#[cfg(feature="qa-cartography-table-native-zoom")]
+pub(crate) struct ZoomLoaded{pub initial:crate::cartography_table_native::Initial,pub maps:MapStore,pub stage:u8,pub ids:MapItemIds}
+#[cfg(feature="qa-cartography-table-native-zoom")]
+pub(crate) fn mcz_open(bytes:&[u8],witness:&[u8],permit:&crate::launch_root::cartography_table_native::Permit)->Result<ZoomLoaded,SaveError>{
+    if sha256_hex(witness)!=MCZ_TABLE_SHA{return Err(invalid());}
+    let placed=crate::cartography_table_native::durable_open(witness,permit).map_err(|_|invalid())?;
+    if placed.stage!=1||!crate::cartography_table_native::world_shape(&placed.initial.world,true){return Err(invalid());}
+    let(registry,ids)=ItemRegistry::mcz_private(permit).map_err(|_|invalid())?;
+    let mut loaded=decode_for(bytes,&registry,ids,Scope::GraphicsNativeTableZoom)?;
+    let stage=if loaded.maps.len()==1{0}else{1};
+    if !loaded.live_drops.is_empty()||game_from_bytes(bytes).is_ok()||game_from_bytes(&stripped_projection(bytes)?).is_ok(){return Err(invalid());}
+    let player=loaded.game.player.take().ok_or_else(invalid)?;
+    let initial=crate::cartography_table_native::Initial{world:placed.initial.world,player,registry};
+    Ok(ZoomLoaded{initial,maps:loaded.maps,stage,ids})
+}
+#[cfg(feature="qa-cartography-table-native-zoom")]
+pub(crate) fn mcz_author(witness:&[u8],permit:&crate::launch_root::cartography_table_native::Permit)->Result<Vec<u8>,SaveError>{
+    if sha256_hex(witness)!=MCZ_TABLE_SHA{return Err(invalid());}
+    let(reg,ids)=ItemRegistry::mcz_private(permit).map_err(|_|invalid())?;
+    let maps=mcz_expected_maps(0)?;let native=mcz_expected_plain(0)?;
+    let mut rows=Rows::new();let id=maps.id_from_value(0).ok_or_else(invalid)?;
+    rows.insert(Key::Inventory(0),Row{stack:ids.filled_stack(id,NonZeroU8::new(1).unwrap(),&maps,&reg).map_err(|_|invalid())?,drop:None});
+    let out=encode_for(&native,&maps,&rows,0,&reg,ids,Scope::GraphicsNativeTableZoom)?;
+    if sha256_hex(&out)!=MCZ_INITIAL_SHA||mcz_open(&out,witness,permit)?.stage!=0{return Err(invalid());}Ok(out)
+}
+#[cfg(feature="qa-cartography-table-native-zoom")]
+pub(crate) fn mcz_project(world:&World,player:&PlayerSave,chests:&HashMap<IVec3,ChestState>,maps:&MapStore,reg:&ItemRegistry,ids:MapItemIds)->Result<AppProjection,SaveError>{
+    project_claims(world,player,chests,&[],maps,reg,ids,Scope::GraphicsNativeTableZoom)
+}
+#[cfg(feature="qa-cartography-table-native-zoom")]
+impl AppProjection{
+    pub(crate) fn encode_zoom(&self,native:&[u8],maps:&MapStore,reg:&ItemRegistry,ids:MapItemIds)->Result<Vec<u8>,SaveError>{
+        let out=encode_for(native,maps,&self.rows,0,reg,ids,Scope::GraphicsNativeTableZoom)?;
+        let loaded=decode_for(&out,reg,ids,Scope::GraphicsNativeTableZoom)?;
+        if loaded.maps!=*maps||!self.matches_live(loaded.game.player.as_ref().ok_or_else(invalid)?,&loaded.game.chests,&loaded.live_drops){return Err(invalid());}Ok(out)
+    }
+}
+
+#[cfg(feature="qa-cartography-table-native-zoom")]
+pub(crate) fn mcz_witnesses(bytes:&[u8],witness:&[u8],permit:&crate::launch_root::cartography_table_native::Permit)->Result<(Vec<u8>,Vec<u8>),SaveError>{
+    let loaded=mcz_open(bytes,witness,permit)?;
+    let(reg,ids)=ItemRegistry::mcz_private(permit).map_err(|_|invalid())?;
+    let decoded=decode_for(bytes,&reg,ids,Scope::GraphicsNativeTableZoom)?;
+    if decoded.maps!=loaded.maps{return Err(invalid());}Ok((decoded.native,stripped_projection(bytes)?))
+}
+
+#[cfg(all(test,feature="qa-cartography-table-native-zoom"))]
+#[test]
+fn mcz_independent_zoom_and_private_registry(){
+    use crate::cartography_core::{CartographySlots,MapStack,MaterialStack,Material,Operation};
+    let permit=crate::launch_root::cartography_table_native::test_permit();
+    let ordinary=ItemRegistry::new();assert!(ordinary.get(ItemId(4206)).is_none()&&ordinary.get(ItemId(65000)).is_none()&&ordinary.get(ItemId(65001)).is_none());
+    let(reg,ids)=ItemRegistry::mcz_private(&permit).unwrap();assert!(reg.get(ItemId(4206)).is_some()&&ids.filled==ItemId(65000)&&ids.empty==ItemId(65001)&&ids.glass_pane.is_none());
+    let mut store=mcz_expected_maps(0).unwrap();let source=store.get(store.id_from_value(0).unwrap()).unwrap().clone();
+    let one=NonZeroU8::new(1).unwrap();let mut slots=CartographySlots{input:Some(MapStack{id:store.id_from_value(0).unwrap(),count:one}),material:Some(MaterialStack{kind:Material::Paper,count:one})};
+    let preview=slots.preview(&store).unwrap();assert_eq!(preview.operation,Operation::Zoom);
+    let before=store.clone();let previous=slots;let mut occupied=Some(MapStack{id:store.id_from_value(0).unwrap(),count:one});
+    assert!(slots.take(&mut store,preview,&mut occupied,one).is_err());assert_eq!(store,before);assert_eq!(slots,previous);
+    let mut dst=None;slots.take(&mut store,preview,&mut dst,one).unwrap();assert_eq!(slots,CartographySlots::default());assert_eq!(store,mcz_expected_maps(1).unwrap());assert_eq!(store.get(store.id_from_value(0).unwrap()).unwrap(),&source);
+    assert_eq!(dst.unwrap().id.value(),1);assert!(slots.take(&mut store,preview,&mut dst,one).is_err());
+    for stage in 0..2{let bytes=mcz_expected_plain(stage).unwrap();let g=game_from_bytes(&bytes).unwrap();assert!(crate::cartography_table_native::world_shape(&g.world,false)&&no_private_native(&g,&bytes));assert_eq!(game_to_bytes(&g.world,g.player.as_ref(),&g.furnaces),bytes);}
+    println!("MCZ_CORE_VECTOR_OK unchanged_source=1 new_map1=1 center=64,64 scale=1 blank_pixels=16384 occupied_atomic_refusal=1 replay_refused=1 ordinary_absent=3 private_ids=3");
+}
+#[cfg(all(test,feature="qa-cartography-table-native-zoom"))]
+#[test]
+#[ignore="requires actual native MCD B and MCZ actual A/B"]
+fn mcz_actual_committed_reader(){
+    let root=std::path::PathBuf::from(std::env::var_os("TC_MCZ_WITNESSES").unwrap());let witness=fs::read(root.join("actual-b.mctd")).unwrap();
+    assert_eq!(sha256_hex(&witness),MCZ_TABLE_SHA);
+    let permit=crate::launch_root::cartography_table_native::test_permit();
+    let(reg,ids)=ItemRegistry::mcz_private(&permit).unwrap();
+    let mut bad=0;
+    for(stage,name)in [(0,"actual-zoom-a.mcq2"),(1,"actual-zoom-b.mcq2")]{
+        let path=root.join(name);let bytes=fs::read(&path).unwrap();
+        let loaded=mcz_open(&bytes,&witness,&permit).unwrap();assert_eq!(loaded.stage,stage);
+        assert_eq!(loaded.maps,mcz_expected_maps(stage).unwrap());
+        assert!(crate::cartography_table_native::world_shape(&loaded.initial.world,true));
+        let slots=&loaded.initial.player.survival.inventory.slots;
+        let id=loaded.maps.id_from_value(u32::from(stage)).unwrap();assert_eq!(slots[0],Some(ids.filled_stack(id,NonZeroU8::new(1).unwrap(),&loaded.maps,&reg).unwrap()));
+        assert_eq!(slots[1],(stage==0).then(||ItemStack::new(&reg,crate::item::ITEM_PAPER,1)));assert_eq!(slots[2],Some(ItemStack::new(&reg,crate::item::ITEM_STONE,1)));
+        let(native,marked)=mcz_witnesses(&bytes,&witness,&permit).unwrap();assert_eq!(native,mcz_expected_plain(stage).unwrap());assert!(game_from_bytes(&bytes).is_err()&&game_from_bytes(&marked).is_err());
+        assert!(decode_for(&bytes,&reg,ids,Scope::App).is_err()&&decode_for(&marked,&reg,ids,Scope::App).is_err());
+        assert!(crate::cartography_table_native::open_exact(&bytes,&permit).is_err()&&crate::cartography_table_native::durable_open(&bytes,&permit).is_err());
+        for i in [4,8,12,16,20,24,26,28,32,96,160,224,288,bytes.len()-5]{let mut x=bytes.clone();x[i]^=1;x.truncate(x.len()-4);x.extend(crc32(&x).to_le_bytes());assert!(mcz_open(&x,&witness,&permit).is_err());bad+=1;}
+        assert_eq!(fs::read(path).unwrap(),bytes);
+    }
+    assert_eq!(fs::read(root.join("actual-b.mctd")).unwrap(),witness);
+    println!("MCZ_ACTUAL_READER_OK a_b_exact=2 native_table=2 native_map_claims=2 old_full_marked_refused=4 ordinary_exact=2 crc_correct_refusals={bad} immutable_table=1");
 }

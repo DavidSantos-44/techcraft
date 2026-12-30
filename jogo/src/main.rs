@@ -32,6 +32,16 @@ fn main() {
     // uma raiz N. Usa o MESMO decoder das quatro rotações do worker.
     // Nunca cria mundo/cwd/log; perfil parcial ou QA não autorizado recusa.
     let args:Vec<_>=std::env::args_os().skip(1).collect();
+    #[cfg(feature="qa-cartography-table-native-zoom")]
+    {
+        use jogo_voxel::launch_root::cartography_table_native::zoom as mcz;
+        if args.len()!=1||args[0]!=mcz::ARG{eprintln!("MCZ_REFUSED explicit mode required");std::process::exit(1);}
+        let cap=match mcz::validate_process(){Ok(v)=>v,Err(e)=>{eprintln!("MCZ_REFUSED {e}");std::process::exit(1);}};
+        if let Err(e)=mcz::run_app(cap){eprintln!("MCZ_REFUSED {e}");std::process::exit(1);}
+        return;
+    }
+    #[cfg(not(feature="qa-cartography-table-native-zoom"))]
+    if args.iter().any(|a|a=="--techcraft-cartography-table-native-zoom")||std::env::var_os("TECHCRAFT_GERAL_LAUNCH_MODE").as_deref()==Some(std::ffi::OsStr::new("MCZ"))||std::env::var_os("TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE_ZOOM").is_some(){eprintln!("MCZ_REFUSED feature unavailable");std::process::exit(1);}
     #[cfg(feature="qa-cartography-table-native-durable")]
     {
         use jogo_voxel::launch_root::cartography_table_native as mcd;
@@ -42,7 +52,7 @@ fn main() {
     }
     #[cfg(not(feature="qa-cartography-table-native-durable"))]
     if args.iter().any(|a|a=="--techcraft-cartography-table-native-durable")||std::env::var_os("TECHCRAFT_GERAL_LAUNCH_MODE").as_deref()==Some(std::ffi::OsStr::new("MCD"))||std::env::var_os("TECHCRAFT_QA_CARTOGRAPHY_TABLE_NATIVE_DURABLE").is_some(){eprintln!("MCD_REFUSED feature unavailable");std::process::exit(1);}
-    #[cfg(all(feature="qa-cartography-table-native-app",not(feature="qa-cartography-table-native-durable")))]
+    #[cfg(all(feature="qa-cartography-table-native-app",not(any(feature="qa-cartography-table-native-durable",feature="qa-cartography-table-native-zoom"))))]
     {
         use jogo_voxel::launch_root::cartography_table_native as mct;
         if args.len()!=1||args[0]!=mct::ARG{eprintln!("MCT_REFUSED explicit mode required");std::process::exit(1);}

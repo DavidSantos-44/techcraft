@@ -1152,6 +1152,8 @@ impl App {
             self.apply_respawn_position();
         }
         if !self.save_game() { return; }
+        #[cfg(feature="qa-cartography-table-native-zoom")]
+        if self.mcz_session.is_some(){self.set_grab(false);self.goto(ShellScreen::Title);return;}
         #[cfg(feature="qa-cartography-table-native-durable")]
         if self.mcd_is_durable(){self.set_grab(false);self.goto(ShellScreen::Title);return;}
         #[cfg(feature="qa-golem-creation-app")]

@@ -1,0 +1,422 @@
+name: MCZ exclusive actual native table zoom and durable typed map
+on:
+  push:
+    branches: ['dot/qa-cartography-native-table-zoom']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  PYTHONDONTWRITEBYTECODE: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest,windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+      - name: Exact MCD R3 parent and isolated 19-path native zoom
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent=b467f07a4c5829540d0877d44bd4091a75659b61
+          test "$(git rev-parse HEAD^)" = "$parent"
+          cat > "$RUNNER_TEMP/mcz-paths" <<'TXT'
+          .github/workflows/qa-cartography-native-table-zoom.yml
+          jogo/Cargo.toml
+          jogo/build.rs
+          jogo/src/main.rs
+          jogo/src/lib.rs
+          jogo/src/item.rs
+          jogo/src/save.rs
+          jogo/src/save/cartography_native_qa.rs
+          jogo/src/cartography_table_native.rs
+          jogo/src/launch_root/cartography_table_native.rs
+          jogo/src/launch_root/cartography_table_zoom.rs
+          jogo/src/render/mod.rs
+          jogo/src/render/shell_ui.rs
+          jogo/src/render/cartography_table_zoom_app.rs
+          jogo/src/world.rs
+          jogo/src/streaming.rs
+          jogo/examples/cartography_native_table_zoom_author.rs
+          qa-trabalho/integracao/cartography-native-table-zoom-process.py
+          qa-trabalho/integracao/cartography-native-table-zoom-contract.md
+          TXT
+          diff -u <(sort "$RUNNER_TEMP/mcz-paths") <(git diff --name-only "$parent" HEAD | sort)
+          for unchanged in jogo/src/block.rs jogo/src/texture.rs jogo/src/viewmodel.rs jogo/src/cartography_core.rs jogo/src/cartography_table_session.rs jogo/src/render/cartography_table_native_app.rs jogo/src/render/map_app_live_craft.rs jogo/src/launch_root/map_app_live_craft.rs qa-trabalho/integracao/cartography-native-table-durable-process.py;do
+            test "$(git hash-object "$unchanged")" = "$(git rev-parse "$parent:$unchanged")"
+          done
+          python -c 'import pathlib;compile(pathlib.Path("qa-trabalho/integracao/cartography-native-table-zoom-process.py").read_text(),"mcz","exec")'
+          if [[ "$RUNNER_OS" == Linux ]];then
+            sudo apt-get update -qq
+            sudo apt-get install -y xvfb xauth libxkbcommon-x11-dev mesa-vulkan-drivers xdotool
+          fi
+      - name: Actual physical MCD R3 immutable table witness (detached exact source, no author B)
+        shell: bash
+        env:
+          TECHCRAFT_QA_MCT_CI_DISPLAY: '1'
+        run: |
+          set -euo pipefail
+          parent=b467f07a4c5829540d0877d44bd4091a75659b61;q="$RUNNER_TEMP/mcz";mkdir "$q"
+          git worktree add --detach "$q/mcd-source" "$parent";test "$(git -C "$q/mcd-source" rev-parse HEAD)" = "$parent"
+          target_posix="$(realpath jogo/target)";export CARGO_TARGET_DIR="$target_posix"
+          if [[ "$RUNNER_OS" == Windows ]];then export CARGO_TARGET_DIR="$(cygpath -w "$target_posix")";fi
+          suffix="";if [[ "$RUNNER_OS" == Windows ]];then suffix=".exe";fi
+          cd "$q/mcd-source/jogo"
+          cargo build --locked --no-default-features --features render --bin jogo-voxel-david
+          cp "$target_posix/debug/jogo-voxel-david$suffix" "$q/old-ordinary$suffix"
+          cargo build --locked --no-default-features --features qa-cartography-table-native-app --bin jogo-voxel-david --example cartography_native_table_author
+          cp "$target_posix/debug/jogo-voxel-david$suffix" "$q/old-mct$suffix"
+          author="$target_posix/debug/examples/cartography_native_table_author$suffix"
+          "$author" plain > "$q/plain.dvxl";"$author" marked > "$q/marked.dvxl";"$author" outer > "$q/outer.mct"
+          cargo build --locked --no-default-features --features qa-cartography-table-native-durable --bin jogo-voxel-david --example cartography_native_table_author
+          cp "$target_posix/debug/jogo-voxel-david$suffix" "$q/old-mcd$suffix"
+          "$author" durable-initial > "$q/mcd-initial.mctd"
+          test "$(sha256sum < "$q/outer.mct" | cut -d' ' -f1)" = 5366d95163e4ab1d32d3a1f51104a987750caa45a037b82b2ff0fa7e8e487b32
+          test "$(sha256sum < "$q/mcd-initial.mctd" | cut -d' ' -f1)" = a7b726ef280527aece83d7739a2474f9e1527321297c16889c24f73910376a7f
+          cd "$q/mcd-source"
+          if [[ "$RUNNER_OS" == Linux ]];then
+            xvfb-run -a python qa-trabalho/integracao/cartography-native-table-durable-process.py "$q/old-mcd" "$q/old-ordinary" "$q/old-mct" "$q/outer.mct" "$q/mcd-initial.mctd" "$q/plain.dvxl" "$q/marked.dvxl" "$parent" "$q" | tee "$q/mcd-native.log"
+            export TC_MCD_WITNESSES="$q"
+          else
+            python qa-trabalho/integracao/cartography-native-table-durable-process.py "$(cygpath -w "$q/old-mcd.exe")" "$(cygpath -w "$q/old-ordinary.exe")" "$(cygpath -w "$q/old-mct.exe")" "$(cygpath -w "$q/outer.mct")" "$(cygpath -w "$q/mcd-initial.mctd")" "$(cygpath -w "$q/plain.dvxl")" "$(cygpath -w "$q/marked.dvxl")" "$parent" "$(cygpath -w "$q")" | tee "$q/mcd-native.log"
+            export TC_MCD_WITNESSES="$(cygpath -w "$q")"
+          fi
+          grep -Fq 'MCD_PROCESS_OK rejected=43 actual_native_place=1 debit=1 actual_save_title=1 cold_b=2 actual_gpu_menus=4 replay_refused=2 stale_precommit=1 stale_unchanged=1 plain_exact=1 no_raw_private=1 no_ordinary=1' "$q/mcd-native.log"
+          test "$(sha256sum < "$q/actual-b.mctd" | cut -d' ' -f1)" = dd1fcf3d1862682b9df8195c2b69e6698d220d81884ea693cdaade3818427c67
+          cmp "$q/actual-a.mctd" "$q/mcd-initial.mctd";cmp "$q/actual-a-marked.dvxl" "$q/actual-b-marked.dvxl"
+          cd jogo
+          cargo test --locked --no-default-features --features qa-cartography-table-native-durable --lib mcd_actual_committed_reader -- --ignored --nocapture --test-threads=1 | tee "$q/mcd-actual-reader.log"
+          grep -Fq 'MCD_ACTUAL_READER_OK a_b_exact=2 native_table_stock_exact=2 ordinary_body_exact=2 unchanged=2 old_mct_refused=2' "$q/mcd-actual-reader.log"
+          git -C "$q/mcd-source" status --porcelain;test -z "$(git -C "$q/mcd-source" status --porcelain)"
+      - name: Feature-off ordinary, inherited MCT/MCD/MLC and exact private native zoom build
+        shell: bash
+        working-directory: jogo
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mcz";suffix="";if [[ "$RUNNER_OS" == Windows ]];then suffix=".exe";fi
+          cargo test --locked --no-default-features --features render --lib stonecutter_preallocation_registry_atlas_legacy_identity -- --nocapture --test-threads=1
+          cargo build --locked --no-default-features --features render --bin jogo-voxel-david
+          cp "target/debug/jogo-voxel-david$suffix" "$q/ordinary$suffix"
+          cargo test --locked --no-default-features --features qa-cartography-table-native-durable --lib mcd_stage_codec_exact -- --nocapture --test-threads=1 | tee "$q/mcd-previous.log"
+          grep -Fq 'MCD_CODEC_OK canonical_stages=2 receipt_bound=1 replay_refused=1 crc_correct_refusals=42' "$q/mcd-previous.log"
+          cargo test --locked --no-default-features --features qa-cartography-app-live-craft --lib mlc_native_corridor_independent_motion_and_unknown -- --nocapture --test-threads=1 | tee "$q/mlc-previous.log"
+          grep -Fq 'MLC_CORRIDOR_REFERENCE_OK resident=9 far_before=0 far_after=46' "$q/mlc-previous.log"
+          cargo test --locked --no-default-features --features qa-cartography-table-native-zoom --lib mcz_independent_zoom_and_private_registry -- --nocapture --test-threads=1 | tee "$q/zoom-core.log"
+          grep -Fq 'MCZ_CORE_VECTOR_OK unchanged_source=1 new_map1=1 center=64,64 scale=1 blank_pixels=16384 occupied_atomic_refusal=1 replay_refused=1 ordinary_absent=3 private_ids=3' "$q/zoom-core.log"
+          cargo build --locked --no-default-features --features qa-cartography-table-native-zoom --bin jogo-voxel-david --example cartography_native_table_zoom_author
+          cp "target/debug/jogo-voxel-david$suffix" "$q/zoom-app$suffix"
+          author="target/debug/examples/cartography_native_table_zoom_author$suffix"
+          "$author" initial "$q/actual-b.mctd" > "$q/zoom-initial.mcq2"
+          "$author" native "$q/actual-b.mctd" "$q/zoom-initial.mcq2" > "$q/zoom-native.dvxl"
+          "$author" marked "$q/actual-b.mctd" "$q/zoom-initial.mcq2" > "$q/zoom-marked.dvxl"
+          test "$(sha256sum < "$q/zoom-initial.mcq2" | cut -d' ' -f1)" = 2404e1cbc6f9a4ec25302f9eb472c5720f08e7e6c4e6ad34f23a057b78629b42
+          for mixed in qa-cartography-table-native-durable qa-cartography-app-live-craft qa-cartography-app-transaction qa-stonecutter-native qa-native-world-clock;do
+            if cargo check --locked --no-default-features --features "qa-cartography-table-native-zoom,$mixed" --bin jogo-voxel-david > "$q/mixed-$mixed.log" 2>&1;then exit 1;fi
+            grep -Fq 'exclusive no-default profile' "$q/mixed-$mixed.log"
+          done
+      - name: Actual native OS clicks, visible preview, atomic zoom, native SaveTitle and cold twice
+        shell: bash
+        env:
+          TECHCRAFT_QA_MCT_CI_DISPLAY: '1'
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mcz"
+          if [[ "$RUNNER_OS" == Linux ]];then
+            xvfb-run -a python qa-trabalho/integracao/cartography-native-table-zoom-process.py "$q/zoom-app" "$q/ordinary" "$q/old-mcd" "$q/actual-b.mctd" "$q/zoom-initial.mcq2" "$q/zoom-native.dvxl" "$q/zoom-marked.dvxl" "$GITHUB_SHA" "$q" | tee "$q/zoom-native.log"
+            export TC_MCZ_WITNESSES="$q";suffix=""
+          else
+            python qa-trabalho/integracao/cartography-native-table-zoom-process.py "$(cygpath -w "$q/zoom-app.exe")" "$(cygpath -w "$q/ordinary.exe")" "$(cygpath -w "$q/old-mcd.exe")" "$(cygpath -w "$q/actual-b.mctd")" "$(cygpath -w "$q/zoom-initial.mcq2")" "$(cygpath -w "$q/zoom-native.dvxl")" "$(cygpath -w "$q/zoom-marked.dvxl")" "$GITHUB_SHA" "$(cygpath -w "$q")" | tee "$q/zoom-native.log"
+            test "$(grep -c 'MCT_OS_CAPTURED_WINDOW_OK .*foreground=1 cursor_owner=1 full_client=1 no_move_or_unclip=1' "$q/zoom-native.log")" = 4
+            if grep -Fq 'MCT_CI_DISPLAY_ACTIVE mode=(1920, 1080,' "$q/zoom-native.log";then grep -Fq 'MCT_CI_DISPLAY_RESTORED mode=' "$q/zoom-native.log";else grep -Fq 'MCT_CI_DISPLAY_KEEP supported_actual_bounds=1' "$q/zoom-native.log";fi
+            export TC_MCZ_WITNESSES="$(cygpath -w "$q")";suffix=".exe"
+          fi
+          grep -Eq 'MCZ_PROCESS_OK rejected_prelaunch=[0-9]+ actual_native_ray=1 actual_native_ownership=1 actual_gpu_preview=1 actual_zoom=1 paper_debit=1 actual_save_title=1 cold_b=2 replay_refused=2 stale_precommit=1 immutable_table=1' "$q/zoom-native.log"
+          cmp "$q/actual-zoom-a.mcq2" "$q/zoom-initial.mcq2"
+          test "$(sha256sum < "$q/actual-b.mctd" | cut -d' ' -f1)" = dd1fcf3d1862682b9df8195c2b69e6698d220d81884ea693cdaade3818427c67
+          cd jogo
+          cargo test --locked --no-default-features --features qa-cartography-table-native-zoom --lib mcz_actual_committed_reader -- --ignored --nocapture --test-threads=1 | tee "$q/zoom-actual-reader.log"
+          grep -Fq 'MCZ_ACTUAL_READER_OK a_b_exact=2 native_table=2 native_map_claims=2 old_full_marked_refused=4 ordinary_exact=2 crc_correct_refusals=28 immutable_table=1' "$q/zoom-actual-reader.log"
+          author="target/debug/examples/cartography_native_table_zoom_author$suffix"
+          for stage in a b;do
+            "$author" native "$q/actual-b.mctd" "$q/actual-zoom-$stage.mcq2" > "$q/actual-zoom-$stage-native.dvxl"
+            "$author" marked "$q/actual-b.mctd" "$q/actual-zoom-$stage.mcq2" > "$q/actual-zoom-$stage-marked.dvxl"
+          done
+          cmp "$q/actual-zoom-a-native.dvxl" "$q/zoom-native.dvxl"
+          cmp "$q/actual-zoom-a-marked.dvxl" "$q/zoom-marked.dvxl"
+          sha256sum "$q/actual-zoom-a.mcq2" "$q/actual-zoom-b.mcq2" "$q/actual-zoom-a-native.dvxl" "$q/actual-zoom-b-native.dvxl" "$q/actual-zoom-a-marked.dvxl" "$q/actual-zoom-b-marked.dvxl" "$q/actual-b.mctd" > "$q/actual-hashes.txt"
+      - name: Seven exact prior native MCQ2 readers and historical MG actual A/B negatives
+        shell: bash
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mcz";export TC_MCZ_AUDIT="$q";export CARGO_TARGET_DIR="$(realpath jogo/target)"
+          if [[ "$RUNNER_OS" == Windows ]];then export TC_MCZ_AUDIT="$(cygpath -w "$q")" CARGO_TARGET_DIR="$(cygpath -w "$(realpath jogo/target)")";fi
+          cat > "$q/map2.rs" <<'RS'
+          
+          #[cfg(test)]
+          #[test]
+          fn mcz_old_generic_actual_frame_and_reader(){
+              let root=std::path::PathBuf::from(std::env::var_os("TC_MCZ_AUDIT").unwrap());
+              let original=fs::read(root.join("plain.dvxl")).unwrap();
+              let g=game_from_bytes(&original).unwrap();
+              assert_eq!(g.base_seed,815432);
+              assert_eq!(g.world.chunk_count(),1);
+              assert_eq!(g.world.get_block(IVec3::new(5,150,5)),crate::block::AIR);
+              assert_eq!(game_to_bytes(&g.world,g.player.as_ref(),&g.furnaces),original);
+              let normal=ItemRegistry::new();
+              let mut player=g.player.clone().unwrap();
+              assert!(player.survival.inventory.slots[0].is_none());
+              assert_eq!(player.survival.inventory.slots[1],Some(ItemStack::new(&normal,crate::item::ITEM_STONE,1)));
+              assert!(player.survival.inventory.slots[2..].iter().all(Option::is_none));
+              player.survival.inventory.slots[2]=player.survival.inventory.slots[1];
+              player.survival.inventory.slots[1]=Some(ItemStack::new(&normal,crate::item::ITEM_PAPER,1));
+              let native=game_to_bytes(&g.world,Some(&player),&g.furnaces);
+              let check=game_from_bytes(&native).unwrap();
+              assert_eq!(check.base_seed,815432);
+              assert_eq!(check.player.as_ref(),Some(&player));
+              assert_eq!(check.world.get_block(IVec3::new(5,150,5)),crate::block::AIR);
+              assert!(no_private_native(&check,&native));
+              assert_eq!(game_to_bytes(&check.world,check.player.as_ref(),&check.furnaces),native);
+          
+              let(reg,ids)=ItemRegistry::cartography_test_registry(false);
+              let mut maps=MapStore::default();
+              let id=maps.create_empty_map_at(5,5,Dimension::Overworld).unwrap();
+              assert_eq!(maps.id_from_value(0),Some(id));
+              assert!(maps.update_color(id,Dimension::Overworld,63,64,4).unwrap());
+              assert!(maps.update_color(id,Dimension::Overworld,64,64,46).unwrap());
+              assert_eq!(maps.get(id).unwrap().colors().iter().filter(|&&v|v!=0).count(),2);
+              let store=maps.encode();assert_eq!(MapStore::decode(&store).unwrap().encode(),store);
+              let mut rows=Rows::new();
+              rows.insert(Key::Inventory(0),Row{stack:ids.filled_stack(id,NonZeroU8::new(1).unwrap(),&maps,&reg).unwrap(),drop:None});
+              let(keys,raw)=row_bytes_for(&rows,&maps,&reg,ids,Scope::App).unwrap();
+              assert_eq!(keys,[0,0,0]);assert_eq!(raw,[0,0,0,6,0,0,0,1]);
+              let outer=frame(&native,&store,&keys,&raw,1,1,0).unwrap();
+              let marked=stripped_projection(&outer).unwrap();
+              assert_eq!(rewrite_projection(&marked,ORIGIN_VERSION,save_version_of(&native).unwrap()).unwrap(),native);
+              assert_eq!(frame(&native,&store,&keys,&raw,1,1,0).unwrap(),outer);
+              assert!(decode_for(&outer,&reg,ids,Scope::App).is_err());
+              assert!(decode_for(&marked,&reg,ids,Scope::App).is_err());
+              assert!(game_from_bytes(&outer).is_err()&&game_from_bytes(&marked).is_err());
+              fs::write(root.join("candidate-native.dvxl"),&native).unwrap();
+              fs::write(root.join("candidate-full.mcq2"),&outer).unwrap();
+              fs::write(root.join("candidate-marked.dvxl"),&marked).unwrap();
+              fs::write(root.join("candidate-store.bin"),&store).unwrap();
+          
+              // Actual old generic signed room own positive. The existing codec and
+              // own scope checks produce/consume it; the new candidate is never opened.
+              let mut own_world=World::new(APP_SEED);
+              own_world.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+              for(p,b)in APP_MARK{own_world.set_block_quiet(p,b);}
+              let p=crate::math::Vec3::new(4.5,150.,4.5);
+              let state=crate::survival::SurvivalState::new();
+              let own_player=PlayerSave::new(p,0.,0.,p,state);
+              let own_plain=game_to_bytes(&own_world,Some(&own_player),&std::collections::HashMap::new());
+              let own=encode_for(&own_plain,&maps,&rows,0,&reg,ids,Scope::App).unwrap();
+              assert!(decode_for(&own,&reg,ids,Scope::App).is_ok());
+              fs::write(root.join("old-app-own.mcq2"),&own).unwrap();
+              for(name,bytes,ok)in [("own",&own,true),("full",&outer,false),("marked",&marked,false)]{
+                  let rr=root.join(format!("generic-map2-{name}"));let room=rr.join("mundos").join(APP_SLUG);
+                  fs::create_dir_all(&room).unwrap();fs::write(rr.join("qa-map2-persist-root.txt"),APP_ROOT_MARK).unwrap();
+                  fs::write(room.join("qa-map2-persist-world.txt"),APP_WORLD_MARK).unwrap();
+                  let path=room.join("mundo.dvxl");fs::write(&path,bytes).unwrap();
+                  let rr=rr.canonicalize().unwrap();let path=path.canonicalize().unwrap();
+                  let actual=app_open(&rr,&path,&sha256_hex(bytes),&reg,ids);
+                  assert_eq!(actual.is_ok(),ok);
+                  if let Ok(loaded)=actual{assert_eq!(loaded.maps,maps);assert_eq!(loaded.game.base_seed,APP_SEED);}
+                  assert_eq!(fs::read(&path).unwrap(),*bytes);
+              }
+              assert_eq!(fs::read(root.join("plain.dvxl")).unwrap(),original);
+              assert_eq!(fs::read(root.join("actual-zoom-a.mcq2")).unwrap(),outer);
+              for stage in ["a","b"]{
+                  let native_path=root.join(format!("actual-zoom-{stage}-native.dvxl"));let n=fs::read(&native_path).unwrap();
+                  let g=game_from_bytes(&n).unwrap();assert_eq!(g.base_seed,815432);assert!(no_private_native(&g,&n));assert_eq!(game_to_bytes(&g.world,g.player.as_ref(),&g.furnaces),n);
+                  for name in [format!("actual-zoom-{stage}.mcq2"),format!("actual-zoom-{stage}-marked.dvxl")]{
+                      let f=root.join(&name);let b=fs::read(&f).unwrap();assert!(decode_for(&b,&reg,ids,Scope::App).is_err()&&game_from_bytes(&b).is_err());
+                      let rr=root.join(format!("actual-old-map2-{name}"));let room=rr.join("mundos").join(APP_SLUG);
+                      fs::create_dir_all(&room).unwrap();fs::write(rr.join("qa-map2-persist-root.txt"),APP_ROOT_MARK).unwrap();fs::write(room.join("qa-map2-persist-world.txt"),APP_WORLD_MARK).unwrap();
+                      let path=room.join("mundo.dvxl");fs::write(&path,&b).unwrap();let rr=rr.canonicalize().unwrap();let path=path.canonicalize().unwrap();
+                      assert!(app_open(&rr,&path,&sha256_hex(&b),&reg,ids).is_err());assert_eq!(fs::read(path).unwrap(),b);assert_eq!(fs::read(f).unwrap(),b);
+                  }
+                  assert_eq!(fs::read(native_path).unwrap(),n);
+              }
+              println!("MCZ_OLD_GENERIC_ACTUAL_AB_OK own_positive=1 actual_full_marked_refused=4 actual_plain_exact=2 unchanged=6");
+              println!("MCZ_CANONICAL_FRAME_OK seed=815432 same_old_frame=1 native_exact=1 typed_row=1 store_canonical=1 no_raw_private=1 own_generic_positive=1 full_marked_refused=2 unchanged=3");
+          }
+          RS
+          cat > "$q/scoped.rs" <<'RS'
+          
+          #[cfg(test)]
+          #[test]
+          fn mcz_old_scoped_actual_reader(){
+              let root=std::path::PathBuf::from(std::env::var_os("TC_MCZ_AUDIT").unwrap());
+              REGISTRY_LINE
+              let own=author_witness("outer").unwrap();
+              let loaded=carrier::OPEN_FN_TOKEN(&own,&r,i,&p).unwrap();
+              assert_eq!(loaded.game.base_seed,EXPECTED_SEED);
+              for stage in ["a","b"]{
+                  let plain=std::fs::read(root.join(format!("actual-zoom-{stage}-native.dvxl"))).unwrap();
+                  let native=crate::save::game_from_bytes(&plain).unwrap();
+                  assert_eq!(native.base_seed,815432);
+                  assert_eq!(native.world.get_block(crate::math::IVec3::new(5,150,5)),crate::block::AIR);
+                  assert_eq!(crate::save::game_to_bytes(&native.world,native.player.as_ref(),&native.furnaces),plain);
+                  for name in [format!("actual-zoom-{stage}.mcq2"),format!("actual-zoom-{stage}-marked.dvxl")]{
+                      let f=root.join(name);let b=std::fs::read(&f).unwrap();
+                      assert!(carrier::OPEN_FN_TOKEN(&b,&r,i,&p).is_err());assert!(crate::save::game_from_bytes(&b).is_err());assert_eq!(std::fs::read(f).unwrap(),b);
+                  }
+              }
+              // Same old generic App decoder in this exact checkout, exercised through
+              // its real signed scratch root and exact lease, not a magic-only test.
+              for(name,file,ok)in [("own","old-app-own.mcq2",true),("a","actual-zoom-a.mcq2",false),("a-marked","actual-zoom-a-marked.dvxl",false),("b","actual-zoom-b.mcq2",false),("b-marked","actual-zoom-b-marked.dvxl",false)]{
+                  let bytes=std::fs::read(root.join(file)).unwrap();
+                  let rr=root.join(format!("generic-SCOPE_NAME-{name}"));
+                  let room=rr.join("mundos").join(carrier::APP_SLUG);
+                  std::fs::create_dir_all(&room).unwrap();
+                  std::fs::write(rr.join("qa-map2-persist-root.txt"),carrier::APP_ROOT_MARK).unwrap();
+                  std::fs::write(room.join("qa-map2-persist-world.txt"),carrier::APP_WORLD_MARK).unwrap();
+                  let path=room.join("mundo.dvxl");std::fs::write(&path,&bytes).unwrap();
+                  let rr=rr.canonicalize().unwrap();let path=path.canonicalize().unwrap();
+                  let v=carrier::app_open(&rr,&path,&crate::updater::sha256_hex(&bytes),&r,i);
+                  assert_eq!(v.is_ok(),ok);
+                  if let Ok(g)=v{assert_eq!(g.game.base_seed,815424);assert_eq!(g.maps.len(),1);}
+                  assert_eq!(std::fs::read(path).unwrap(),bytes);
+              }
+              println!("MCZ_SCOPED_OLD_ACTUAL_AB_OK scope=SCOPE_NAME own_positive=1 native_plain_exact=2 full_marked_refused=4 unchanged=4 generic_own_positive=1 generic_full_marked_refused=4 generic_unchanged=5");
+          }
+          RS
+          cat > "$q/mg.rs" <<'RS'
+          
+          #[cfg(test)]
+          #[test]
+          fn mcz_historical_815425_native_only(){
+              let root=std::path::PathBuf::from(std::env::var_os("TC_MCZ_AUDIT").unwrap());
+              let own=fixture_bytes();let g=save::game_from_bytes(&own).unwrap();
+              assert_eq!(g.base_seed,815425);
+              assert_eq!(save::game_to_bytes(&g.world,g.player.as_ref(),&g.furnaces),own);
+              for stage in ["a","b"]{
+                  let plain=std::fs::read(root.join(format!("actual-zoom-{stage}-native.dvxl"))).unwrap();let g=save::game_from_bytes(&plain).unwrap();assert_eq!(g.base_seed,815432);assert_eq!(save::game_to_bytes(&g.world,g.player.as_ref(),&g.furnaces),plain);
+                  for name in [format!("actual-zoom-{stage}.mcq2"),format!("actual-zoom-{stage}-marked.dvxl")]{let f=root.join(name);let b=std::fs::read(&f).unwrap();assert!(save::game_from_bytes(&b).is_err());assert_eq!(std::fs::read(f).unwrap(),b);}
+              }
+              println!("MCZ_HISTORICAL_815425_OK native_own_positive=1 no_mcq2_scope=1 native_plain_exact=2 full_marked_refused=4 unchanged=4");
+          }
+          RS
+          cat > "$q/readers.txt" <<'TXT'
+          Map2 a109a22ea0074367978fc73b44a282cd06c210a6 jogo/src/save/cartography_native_qa.rs qa-cartography-map2-app app b65e874028892c0b80556456d16cc068ae574993 815424
+          MGA 5f9719910f9f98005784a4f859b26be1c5fd8454 jogo/src/launch_root/map_runtime.rs qa-cartography-graphics-runtime graphics_open b5d33deb93c6c9256750999b5ed726ddea7e3756 815426
+          MGT 713bcd1670b72491d6dd43b7fccf8c5f69ff1ad3 jogo/src/launch_root/map_app_transaction.rs qa-cartography-app-transaction tx_open e64523884fb1109ef9d7aa4f4e3ead3f1b494eb2 815427
+          MGC ba68029b067d20f1da6cff0630dc21eec967b777 jogo/src/launch_root/map_app_craft.rs qa-cartography-app-craft mc_open ffe63bf331d7b5797f877b2faedfde51decfea9f 815428
+          MGE 96ab15a9c5c752b7f4b7f68d34682f25446ac390 jogo/src/launch_root/map_app_exploration.rs qa-cartography-app-exploration me_open acd10b68951efcdb0c72ed63e0aa7593fc1bcefa 815429
+          MGL 7333155dc46b30629995a3933e5b9696beffa53c jogo/src/launch_root/map_app_live.rs qa-cartography-app-live ml_open 867c982b88ea3361aeb6db2c7a1f156158cb8a04 815430
+          MLC e2022ffca274b524b06b966d45488147a28e7c06 jogo/src/launch_root/map_app_live_craft.rs qa-cartography-app-live-craft mlc_open 4ad2d3bfad94a8d65ebdd9453e342bbe0e5edd11 815431
+          MG425 37bd4eb33c482014c9b54c2c008e7c998d70fad6 jogo/src/launch_root/map_graphics.rs qa-cartography-graphics-capability native bc5c27a4104f518b316b5e584575c84267fed1d3 815425
+          TXT
+          while read -r name ref path feature open blob seed;do
+            if ! git cat-file -e "$ref^{commit}";then git fetch --no-tags origin "$ref";fi
+            test "$(git rev-parse "$ref^{commit}")" = "$ref"
+            checkout="$q/old-$name";git worktree add --detach "$checkout" "$ref"
+            test "$(git -C "$checkout" rev-parse HEAD)" = "$ref"
+            test -z "$(git -C "$checkout" status --porcelain)"
+            original="$q/original-$name.rs";cp "$checkout/$path" "$original"
+            test "$(git -C "$checkout" hash-object "$path")" = "$blob"
+            (
+              trap 'rc=$?; cp "$original" "$checkout/$path" && cmp "$original" "$checkout/$path" && test "$(git -C "$checkout" hash-object "$path")" = "$blob" && test -z "$(git -C "$checkout" status --porcelain)" || exit 1; exit "$rc"' EXIT
+              if [[ "$name" == Map2 ]];then
+                cat "$q/map2.rs" >> "$checkout/$path";testname=mcz_old_generic_actual_frame_and_reader
+              elif [[ "$name" == MG425 ]];then
+                cat "$q/mg.rs" >> "$checkout/$path";testname=mcz_historical_815425_native_only
+              else
+                if [[ "$name" == MGA ]];then registry='let p=RegistryPermit{_private:()};let(r,i)=ItemRegistry::cartography_runtime_registry(\&p);';else registry='let(r,i,p)=registry().unwrap();';fi
+                sed -e "s/REGISTRY_LINE/$registry/g" -e "s/OPEN_FN_TOKEN/$open/g" -e "s/EXPECTED_SEED/$seed/g" -e "s/SCOPE_NAME/$name/g" "$q/scoped.rs" >> "$checkout/$path"
+                testname=mcz_old_scoped_actual_reader
+              fi
+              python - "$original" "$checkout/$path" <<'PY'
+          import sys,pathlib
+          a,b=[pathlib.Path(p).read_bytes() for p in sys.argv[1:]]
+          assert len(b)>len(a) and b.startswith(a)
+          PY
+              cargo test --locked --manifest-path "$checkout/jogo/Cargo.toml" --no-default-features --features "$feature" --lib "$testname" -- --nocapture --test-threads=1 | tee "$q/reader-$name.log"
+              if [[ "$name" == Map2 ]];then
+                grep -Fq 'MCZ_OLD_GENERIC_ACTUAL_AB_OK own_positive=1 actual_full_marked_refused=4 actual_plain_exact=2 unchanged=6' "$q/reader-$name.log"
+              elif [[ "$name" == MG425 ]];then
+                grep -Fq 'MCZ_HISTORICAL_815425_OK native_own_positive=1 no_mcq2_scope=1 native_plain_exact=2 full_marked_refused=4 unchanged=4' "$q/reader-$name.log"
+              else
+                grep -Fq "MCZ_SCOPED_OLD_ACTUAL_AB_OK scope=$name own_positive=1 native_plain_exact=2 full_marked_refused=4 unchanged=4 generic_own_positive=1 generic_full_marked_refused=4 generic_unchanged=5" "$q/reader-$name.log"
+              fi
+            )
+            cmp "$original" "$checkout/$path";test "$(git -C "$checkout" hash-object "$path")" = "$blob";test -z "$(git -C "$checkout" status --porcelain)"
+            echo "MCZ_OLD_SOURCE_RESTORED scope=$name ref=$ref exact=1 clean=1"
+            sha256sum --check "$q/actual-hashes.txt"
+          done < "$q/readers.txt"
+      - name: Exact prior MCT/MCD private readers own positives, normal main/G81 current positives and full+marked negatives
+        shell: bash
+        run: |
+          set -euo pipefail
+          q="$RUNNER_TEMP/mcz";export TC_MCZ_WITNESSES="$q";export CARGO_TARGET_DIR="$(realpath jogo/target)"
+          if [[ "$RUNNER_OS" == Windows ]];then export TC_MCZ_WITNESSES="$(cygpath -w "$q")" CARGO_TARGET_DIR="$(cygpath -w "$(realpath jogo/target)")";fi
+          checkout="$q/mcd-source";path=jogo/src/cartography_table_native.rs;original="$q/mcd-source-original.rs";cp "$checkout/$path" "$original"
+          (
+            trap 'rc=$?;cp "$original" "$checkout/$path" && cmp "$original" "$checkout/$path" && test -z "$(git -C "$checkout" status --porcelain)" || exit 1;exit "$rc"' EXIT
+            cat >> "$checkout/$path" <<'RS'
+
+          #[cfg(test)]
+          #[test]
+          fn mcz_foreign_actual_map(){
+              let root=std::path::PathBuf::from(std::env::var_os("TC_MCZ_WITNESSES").unwrap());let permit=crate::launch_root::cartography_table_native::test_permit();
+              assert!(open_exact(&std::fs::read(root.join("outer.mct")).unwrap(),&permit).is_ok());
+              assert_eq!(durable_open(&std::fs::read(root.join("actual-b.mctd")).unwrap(),&permit).unwrap().stage,1);
+              for stage in ["a","b"]{
+                  let plain=std::fs::read(root.join(format!("actual-zoom-{stage}-native.dvxl"))).unwrap();
+                  let g=save::game_from_bytes(&plain).unwrap();assert_eq!(save::game_to_bytes(&g.world,g.player.as_ref(),&g.furnaces),plain);
+                  for name in [format!("actual-zoom-{stage}.mcq2"),format!("actual-zoom-{stage}-marked.dvxl")]{let p=root.join(name);let b=std::fs::read(&p).unwrap();assert!(open_exact(&b,&permit).is_err()&&durable_open(&b,&permit).is_err()&&save::game_from_bytes(&b).is_err());assert_eq!(std::fs::read(p).unwrap(),b);}
+              }
+              println!("MCZ_PRIOR_MCT_MCD_ACTUAL_AB_OK own_positive=2 full_marked_refused=4 unchanged=4 ordinary_exact=2");
+          }
+          RS
+            cargo test --locked --manifest-path "$checkout/jogo/Cargo.toml" --no-default-features --features qa-cartography-table-native-durable --lib mcz_foreign_actual_map -- --nocapture --test-threads=1 | tee "$q/mcd-old-zoom.log"
+            grep -Fq 'MCZ_PRIOR_MCT_MCD_ACTUAL_AB_OK own_positive=2 full_marked_refused=4 unchanged=4 ordinary_exact=2' "$q/mcd-old-zoom.log"
+          )
+          cmp "$original" "$checkout/$path";test -z "$(git -C "$checkout" status --porcelain)"
+          cat > "$q/zoom_ordinary_reader.rs" <<'RS'
+          use jogo_voxel::save;
+          fn main(){
+              let root=std::path::PathBuf::from(std::env::var_os("TC_MCZ_WITNESSES").unwrap());
+              for stage in ["a","b"]{
+                  let n=std::fs::read(root.join(format!("actual-zoom-{stage}-native.dvxl"))).unwrap();let g=save::game_from_bytes(&n).unwrap();
+                  assert_eq!(g.base_seed,815432);assert_eq!(save::game_to_bytes(&g.world,g.player.as_ref(),&g.furnaces),n);
+                  for name in [format!("actual-zoom-{stage}.mcq2"),format!("actual-zoom-{stage}-marked.dvxl")]{let p=root.join(name);let b=std::fs::read(&p).unwrap();assert!(save::game_from_bytes(&b).is_err()&&save::load_game(&p).is_err());assert_eq!(std::fs::read(p).unwrap(),b);}
+              }
+              for id in [4206,65000,65001]{assert!(jogo_voxel::item::ItemRegistry::new().get(jogo_voxel::item::ItemId(id)).is_none());}
+              println!("MCZ_ORDINARY_ACTUAL_AB_OK plain_exact=2 full_marked_refused=4 unchanged=4 ordinary_ids_absent=3");
+          }
+          RS
+          for ref in c1a911cecaddf2100b9d3c090b7474e89445091d c56b9bb05ea5a463320cbd6c12882c4c86c77d8d "$GITHUB_SHA";do
+            if ! git cat-file -e "$ref^{commit}";then git fetch --no-tags origin "$ref";fi
+            checkout="$q/ordinary-$ref";git worktree add --detach "$checkout" "$ref"
+            test "$(git -C "$checkout" rev-parse HEAD)" = "$ref";test -z "$(git -C "$checkout" status --porcelain)"
+            dest="$checkout/jogo/examples/zoom_ordinary_reader.rs";test ! -e "$dest"
+            (
+              trap 'rc=$?;rm "$dest";test -z "$(git -C "$checkout" status --porcelain)" || exit 1;exit "$rc"' EXIT
+              cp "$q/zoom_ordinary_reader.rs" "$dest"
+              cargo run --locked --manifest-path "$checkout/jogo/Cargo.toml" --no-default-features --example zoom_ordinary_reader | tee "$q/ordinary-$ref.log"
+              grep -Fq 'MCZ_ORDINARY_ACTUAL_AB_OK plain_exact=2 full_marked_refused=4 unchanged=4 ordinary_ids_absent=3' "$q/ordinary-$ref.log"
+            )
+            test -z "$(git -C "$checkout" status --porcelain)";sha256sum --check "$q/actual-hashes.txt"
+          done
+          echo MCZ_NATIVE_ZOOM_VALIDATION_OK actual_table_witness=1 actual_native_ownership=1 actual_gpu_preview=1 atomic_zoom=1 native_save_title=1 cold2=1 old_actual_ab_refused=1 ordinary_exact=1 no_raw_private=1 no_ordinary=1
