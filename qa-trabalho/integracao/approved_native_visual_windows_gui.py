@@ -18,6 +18,10 @@ u.SetWindowPos.argtypes=[wintypes.HWND,wintypes.HWND,ctypes.c_int,ctypes.c_int,c
 u.MapVirtualKeyW.argtypes=[wintypes.UINT,wintypes.UINT]
 u.MapVirtualKeyW.restype=wintypes.UINT
 u.PostMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM]
+u.SetCursorPos.argtypes=[ctypes.c_int,ctypes.c_int]
+u.SetCursorPos.restype=wintypes.BOOL
+u.GetCursorPos.argtypes=[ctypes.POINTER(wintypes.POINT)]
+u.GetCursorPos.restype=wintypes.BOOL
 class MOUSEINPUT(ctypes.Structure):
     _fields_=[("dx",wintypes.LONG),("dy",wintypes.LONG),("mouseData",wintypes.DWORD),("dwFlags",wintypes.DWORD),("time",wintypes.DWORD),("dwExtraInfo",ctypes.c_size_t)]
 class KEYBDINPUT(ctypes.Structure):
@@ -86,11 +90,26 @@ def focus(h):
     sw,sh=u.GetSystemMetrics(0),u.GetSystemMetrics(1)
     u.SetWindowPos(h,None,4,4,min(1040,sw-8),min(750,sh-8),0x44);time.sleep(.8)
 
-def screenshot(h,path):
+def screenshot(h,path,menu=False):
     assert u.GetForegroundWindow()==h
     rect=wintypes.RECT();p=wintypes.POINT();assert u.GetClientRect(h,ctypes.byref(rect)) and u.ClientToScreen(h,ctypes.byref(p))
     w,height=rect.right-rect.left,rect.bottom-rect.top
     assert w>=400 and height>=300
+    # Native shell.rs world_row_rects: width=clamp(1.62/aspect,.66,1.84),
+    # top=.56, row_h=.135, gap=.020 in NDC. Sample inside the right edge,
+    # outside the fitted text. Active push_card fill is green; normal and
+    # hover are blue. Ambiguous pixels are a failed observation, not rank.
+    sampling=""
+    if menu:
+        width=max(.66,min(1.84,1.62/(w/height)))
+        x=int(w*(1+width/2)/2-.007*height)
+        sampling="$samples=@()\n"
+        for i in range(6):
+            y=int(height*(.25375+.0775*i))
+            for dx in (-2,0,2):
+                for dy in (-3,0,3):
+                    sampling+=f'$px=$b.GetPixel({x+dx},{y+dy});$samples+="$($px.R),$($px.G),$($px.B)"\n'
+        sampling+="Write-Output ($samples -join ';')\n"
     # Actual visible HWND pixels (not fixture or renderer test image).
     cmd=f"""Add-Type -AssemblyName System.Drawing
 $b=New-Object Drawing.Bitmap({w},{height})
@@ -99,16 +118,66 @@ $g.CopyFromScreen({p.x},{p.y},0,0,$b.Size)
 $colors=New-Object 'System.Collections.Generic.HashSet[int]'
 for($x=0;$x -lt {w};$x+=12){{for($y=0;$y -lt {height};$y+=12){{$null=$colors.Add($b.GetPixel($x,$y).ToArgb())}}}}
 $b.Save('{str(path).replace("'","''")}',[Drawing.Imaging.ImageFormat]::Png)
-$g.Dispose();$b.Dispose()
-$colors.Count"""
-    colors=int(subprocess.check_output(["powershell.exe","-NoProfile","-Command",cmd],text=True).strip())
-    assert colors>=32 and plain(path).stat().st_size>1000,(path,colors)
-    return sha(path)
+$colors.Count
+{sampling}
+$g.Dispose();$b.Dispose()"""
+    result=subprocess.check_output(["powershell.exe","-NoProfile","-Command",cmd],text=True).strip().splitlines()
+    colors=int(result[0]);assert colors>=32 and plain(path).stat().st_size>1000,(path,colors)
+    digest=sha(path)
+    if not menu:return digest
+    assert len(result)==2,(path,result)
+    pixels=[tuple(map(int,x.split(","))) for x in result[1].split(";")]
+    assert len(pixels)==54 and all(len(p)==3 and all(0<=v<=255 for v in p) for p in pixels)
+    def category(rgb):
+        r,g,b=rgb
+        if g-r>=20 and g-b>=20:return "active"
+        if b-g>=12 and g-r>=12:return "blue" # includes hover
+        return "ambiguous"
+    rows=[{category(p) for p in pixels[i*9:(i+1)*9]} for i in range(6)]
+    print(f"COMPOSITE_PHYSICAL_WORLD_CARD_COLORS file={path.name} rows={rows} samples={pixels}",flush=True)
+    assert rows.count({"active"})==1 and rows.count({"blue"})==5,(path,rows)
+    return digest,rows.index({"active"})
 
-def order(root):
-    # Exact native shell.rs list_worlds comparator: save modified seconds,
-    # then ASCII-fold name, then slug. All six selected names are ASCII.
-    return sorted(ROWS,key=lambda r:(-int((root/"mundos"/r["slug"]/"mundo.dvxl").stat().st_mtime),r["name"].lower(),r["slug"]))
+def order(root,on,env,out,label):
+    # Use the exact native list_worlds implementation via the already-built
+    # read-only test helper from OUTSIDE the extraction, never a Python
+    # timestamp guess or a second App opening the world. No priority
+    # marker is present. Actual release remains the sole UI process.
+    before=inventory(root)
+    assert not on.resolve().is_relative_to(root.resolve())
+    options={k:v for k,v in env.items() if not k.upper().startswith(("TECHCRAFT_","COMPOSITE_PACKAGE_"))}
+    options["COMPOSITE_PACKAGE_MENU_ROOT"]=str(root.resolve())
+    q=subprocess.run([str(on),"approved_composite_package_menu_order","--ignored","--nocapture","--test-threads=1"],
+        cwd=on.parent(),env=options,capture_output=True,encoding="utf-8",errors="strict",timeout=30)
+    contents=q.stdout+q.stderr;write(out/(label+"-native-order.log"),contents.encode("utf-8"));print(contents,flush=True)
+    assert inventory(root)==before,"native menu-order witness touched extracted tree"
+    assert q.returncode==0 and "COMPOSITE_PACKAGE_MENU_ORDER_OK exact_six_native=6 old_priority_absent=1 read_only=1" in contents
+    fields=re.findall(r"COMPOSITE_PACKAGE_MENU_ROW rank=(\d+) slug=(\S+) seed=(\d+) mtime=(\d+) name=([^\r\n]+)",contents)
+    assert len(fields)==6 and [int(x[0]) for x in fields]==list(range(6)),fields
+    by_slug={r["slug"]:r for r in ROWS};result=[]
+    for rank,slug,seed,mtime,name in fields:
+        row=by_slug[slug]
+        assert int(seed)==row["seed"] and name.strip()==row["name"] and int(mtime)>0,(slug,seed,name)
+        result.append(row)
+    assert len({r["slug"] for r in result})==6
+    print(f"COMPOSITE_PHYSICAL_NATIVE_ORDER_OK unchanged_tree=1 actual_native_order={[r['slug'] for r in result]}",flush=True)
+    return result
+
+def click_world_row(h,row):
+    assert 0<=row<6 and u.GetForegroundWindow()==h
+    rect=wintypes.RECT();origin=wintypes.POINT()
+    assert u.GetClientRect(h,ctypes.byref(rect)) and u.ClientToScreen(h,ctypes.byref(origin))
+    w,height=rect.right-rect.left,rect.bottom-rect.top
+    x=origin.x+w//2;y=origin.y+int(height*(.25375+.0775*row))
+    assert u.SetCursorPos(x,y);time.sleep(.4)
+    actual=wintypes.POINT();assert u.GetCursorPos(ctypes.byref(actual)) and (actual.x,actual.y)==(x,y)
+    for flag in (2,4):
+        assert u.GetForegroundWindow()==h
+        i=INPUT();i.type=0;i.union.mi=MOUSEINPUT(0,0,0,flag,0,0)
+        assert u.SendInput(1,ctypes.byref(i),ctypes.sizeof(i))==1
+        time.sleep(.18)
+    time.sleep(.7)
+    print(f"COMPOSITE_PHYSICAL_WORLD_ROW_CLICK row={row} cursor={x},{y}",flush=True)
 def save_map(root):
     return {r["slug"]:sha(root/"mundos"/r["slug"]/"mundo.dvxl") for r in ROWS}
 def wait_path(p,stdout,marker,path,offset):
@@ -121,13 +190,15 @@ def wait_path(p,stdout,marker,path,offset):
                 return True
         return False
     wait(p,get,240)
-def enter(p,h,root,row,stdout,screens,label):
+def enter(p,h,root,row,stdout,screens,label,on,env):
     before=save_map(root);offset=len(read(stdout));path=root/"mundos"/row["slug"]/"mundo.dvxl"
-    key(h,13);time.sleep(1.4) # Title Play -> native Worlds
-    for _ in range(6):key(h,38)
-    index=order(root).index(row)
-    for _ in range(index):key(h,40)
-    screenshot(h,screens/(label+"-menu.png"))
+    key(h,13);time.sleep(1.4) # Title Play -> actual native Worlds
+    index=order(root,on,env,screens,label).index(row)
+    _,selected=screenshot(h,screens/(label+"-menu-before.png"),menu=True)
+    if selected!=index:click_world_row(h,index)
+    _,selected_after=screenshot(h,screens/(label+"-menu.png"),menu=True)
+    assert selected_after==index,(row["slug"],index,selected,selected_after)
+    print(f"COMPOSITE_PHYSICAL_WORLD_SELECTION_OK slug={row['slug']} native_rank={index} before={selected} after={selected_after}",flush=True)
     key(h,13);wait_path(p,stdout,"Mundo carregado de ",path,offset)
     time.sleep(7)
     screenshot(h,screens/(label+"-playing.png"))
@@ -140,7 +211,7 @@ def enter(p,h,root,row,stdout,screens,label):
     assert all(before[k]==now[k] for k in before if k!=row["slug"])
     print(f"COMPOSITE_RELEASE_PHYSICAL_ROOM_OK slug={row['slug']} native_rank={index} true_open_save_title=1",flush=True)
 
-def run(root,out,env,rows,tag):
+def run(root,out,env,rows,tag,on):
     stdout=out/(tag+"-stdout.log");log=root/"jogo.log"
     exe=root/EXE;digest=sha(exe)
     if log.exists():log.rename(out/(tag+"-prior-game.log"))
@@ -151,7 +222,7 @@ def run(root,out,env,rows,tag):
             wait(p,lambda:"primeiro frame apresentado" in read(log),240)
             pid=wait(p,lambda:child(exe,p.pid),90);h=wait(p,lambda:hwnd_for(pid),90);focus(h)
             title=screenshot(h,out/(tag+"-title.png"))
-            for n,row in enumerate(rows):enter(p,h,root,row,stdout,out,f"{tag}-{n}")
+            for n,row in enumerate(rows):enter(p,h,root,row,stdout,out,f"{tag}-{n}",on,env)
             assert u.PostMessageW(h,0x0010,0,0)
             p.wait(timeout=45);assert p.returncode==0
         except Exception:
@@ -217,8 +288,8 @@ def main(archive,work,on,off):
         out=case/"evidence";out.mkdir()
         guard_negatives(root,out,env)
         assert inventory(outside)==before and sha(pack)==digest
-        run(root,out,env,ROWS+[ROWS[0]],art+"-same-app")
-        run(root,out,env,ROWS,art+"-cold")
+        run(root,out,env,ROWS+[ROWS[0]],art+"-same-app",on)
+        run(root,out,env,ROWS,art+"-cold",on)
         assert sha(pack)==digest and inventory(outside)==before and inventory(case/"empty-appdata")==external_appdata
         # Read actual optimized-exe saves using native current and rig-off
         # readers on this disposable copy, never distribute test binaries.

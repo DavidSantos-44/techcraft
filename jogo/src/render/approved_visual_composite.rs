@@ -585,3 +585,40 @@ fn approved_composite_package_reader(){
     }
     println!("COMPOSITE_PACKAGE_READER_OK six_native=6 bytes_unchanged=6 witness={witness}");
 }
+
+#[test]
+#[ignore="read-only native menu ordering witness for actual extracted release GUI"]
+fn approved_composite_package_menu_order(){
+    // Pure native list_worlds: no App, no launch-root install, no open,
+    // no world/save creation. The test executable runs outside this root.
+    let root=std::path::PathBuf::from(std::env::var_os("COMPOSITE_PACKAGE_MENU_ROOT").unwrap());
+    assert!(root.is_absolute());
+    let plain=|p:&Path,dir:bool|{
+        let m=p.symlink_metadata().unwrap();
+        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;assert_eq!(m.file_attributes()&0x400,0,"reparse {p:?}");}
+        assert!(if dir{m.file_type().is_dir()}else{m.file_type().is_file()},"not regular {p:?}");
+    };
+    let absent=|p:&Path|assert!(p.symlink_metadata().is_err_and(|e|e.kind()==std::io::ErrorKind::NotFound),"unexpected ordering/scope marker {p:?}");
+    plain(&root,true);plain(&root.join("mundos"),true);
+    for name in ["manifesto-modelos.json","TechCraft-Modelos.exe","approved-rigs-visual-root.txt","atualizador.txt"]{plain(&root.join(name),false);}
+    assert_eq!(std::fs::read(root.join("approved-rigs-visual-root.txt")).unwrap(),b"TECHCRAFT APPROVED NATIVE VISUAL ROOT 1\n");
+    assert_eq!(std::fs::read(root.join("atualizador.txt")).unwrap(),b"off\n");
+    // These are the only ordinary package priority roots in
+    // refresh_worlds_at; the six-room package must never claim them.
+    for name in ["feedback77-bancada.cfg","general80-pacote.cfg","general81-pacote.cfg","general82-pacote.cfg"]{absent(&root.join(name));}
+    let worlds=root.join("mundos");
+    let rows=crate::shell::list_worlds(&worlds);assert_eq!(rows.len(),PACKAGE_NAMES.len());
+    let mut seen=std::collections::BTreeSet::new();
+    for (rank,e) in rows.iter().enumerate(){
+        let n=PACKAGE_NAMES.iter().position(|name|*name==e.name.as_str()).expect("unexpected native visible room");
+        assert!(seen.insert(n));
+        assert_eq!(e.slug,crate::shell::sanitize_world_name(PACKAGE_NAMES[n]));assert_eq!(e.seed,Some(PACKAGE_SEEDS[n]));
+        assert_eq!(e.mode.as_deref(),Some(if n==5{"criativo"}else{"survival"}));
+        plain(&e.dir,true);plain(&e.save_path,false);plain(&e.dir.join("meta.cfg"),false);
+        absent(&e.dir.join("qa-recovery-world.txt"));
+        assert_eq!(e.dir.canonicalize().unwrap(),worlds.canonicalize().unwrap().join(&e.slug));
+        println!("COMPOSITE_PACKAGE_MENU_ROW rank={rank} slug={} seed={} mtime={} name={}",e.slug,PACKAGE_SEEDS[n],e.modified_unix.expect("native save mtime"),e.name);
+    }
+    assert_eq!(seen.len(),PACKAGE_NAMES.len());
+    println!("COMPOSITE_PACKAGE_MENU_ORDER_OK exact_six_native=6 old_priority_absent=1 read_only=1");
+}

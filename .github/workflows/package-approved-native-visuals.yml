@@ -34,30 +34,33 @@ jobs:
           import json,os,pathlib,subprocess,tomllib
           base="16f1b85c4f093c4505ca9924772940ae12ecdd6b"
           def git(*args):return subprocess.check_output(["git",*args])
-          previous="bb4f28fe4fbf2289a65ee7f02af681ea5733c876";r2="21e947611d6d92573a5bc201dccd62cdbdf9c852";r1="c001067ef743b3d847007eb4c19bf618877744a8"
-          assert git("rev-parse","HEAD^").decode("ascii").strip()==previous and git("rev-parse",previous+"^").decode("ascii").strip()==r2 and git("rev-parse",r2+"^").decode("ascii").strip()==r1 and git("rev-parse",r1+"^").decode("ascii").strip()==base
+          previous="b48cb9ea72554b95ff1bf74005db6efc796c6117";r3="bb4f28fe4fbf2289a65ee7f02af681ea5733c876";r2="21e947611d6d92573a5bc201dccd62cdbdf9c852";r1="c001067ef743b3d847007eb4c19bf618877744a8"
+          assert git("rev-parse","HEAD^").decode("ascii").strip()==previous and git("rev-parse",previous+"^").decode("ascii").strip()==r3 and git("rev-parse",r3+"^").decode("ascii").strip()==r2 and git("rev-parse",r2+"^").decode("ascii").strip()==r1 and git("rev-parse",r1+"^").decode("ascii").strip()==base
           assert set(git("-C","..","diff","--name-only",previous,"HEAD").decode("utf-8").splitlines())=={
-              ".github/workflows/package-approved-native-visuals.yml","jogo/src/render/approved_visual_composite.rs"}
+              ".github/workflows/package-approved-native-visuals.yml","jogo/src/render/approved_visual_composite.rs",
+              "qa-trabalho/integracao/approved_native_visual_windows_gui.py"}
           allow={".github/workflows/package-approved-native-visuals.yml","jogo/src/render/approved_visual_composite.rs",
                  "qa-trabalho/integracao/approved_native_visual_package.py","qa-trabalho/integracao/approved_native_visual_windows_gui.py",
                  "jogo/qa/approved-native-visual/Jogar-Modelos.cmd","jogo/qa/approved-native-visual/LEIA-TESTE.txt",
                  "jogo/qa/approved-native-visual/selection.json"}
           assert set(git("-C","..","diff","--name-only",base,"HEAD").decode("utf-8").splitlines())==allow
           p="jogo/src/render/approved_visual_composite.rs"
-          old=git("show",base+":"+p);initial=git("show",r1+":"+p);prior=git("show",previous+":"+p);new=git("show","HEAD:"+p)
+          old=git("show",base+":"+p);initial=git("show",r1+":"+p);prior=git("show",r3+":"+p);r4=git("show",previous+":"+p);new=git("show","HEAD:"+p)
           assert old.endswith(b"}\n") and initial.startswith(old[:-2]) and prior==initial
           begin=b"    fn draw_mob(a:&mut App";end=b"    fn save_title"
-          assert prior.count(begin)==prior.count(end)==new.count(end)==1
+          assert prior.count(begin)==prior.count(end)==r4.count(end)==1
           prefix=prior[:prior.index(begin)];suffix=prior[prior.index(end):]
-          assert new.startswith(prefix+b"    fn native_reference(") and new.endswith(suffix)
-          assert git("rev-parse","HEAD:"+p).decode("ascii").strip()=="b79232dc53c53403600cbd632bc8adb6496bd466"
+          assert r4.startswith(prefix+b"    fn native_reference(") and r4.endswith(suffix)
+          assert git("rev-parse",previous+":"+p).decode("ascii").strip()=="b79232dc53c53403600cbd632bc8adb6496bd466"
+          assert new.startswith(r4) and new[len(r4):].startswith(b"\n#[test]\n#[ignore=\"read-only native menu ordering witness")
+          assert git("rev-parse","HEAD:"+p).decode("ascii").strip()=="747ff5ba8c08bb8615571f468a74743426772baa"
           chest=git("show","HEAD:jogo/Cargo.toml");assert chest==git("show",base+":jogo/Cargo.toml")
           c=tomllib.loads(chest.decode("utf-8"));assert c["features"]["default"]==[]
           profile=c["profile"]["release"];assert all(profile[k]==v for k,v in {"opt-level":3,"lto":"thin","codegen-units":1,"panic":"unwind","debug":0}.items())
           spec=json.loads(pathlib.Path("qa/approved-native-visual/selection.json").read_text(encoding="utf-8"))
           assert spec["source"]==base and spec["technical_run"]==52636228296
           assert spec["features"]==os.environ["FEATURES"].split(",") and len(spec["worlds"])==6
-          print("COMPOSITE_PACKAGE_SOURCE_SCOPE_OK exact_parent=1 paths=7 production_unchanged=1 original_test_append=1 test_only_fresh_reference_span_exact=1 release_profile_exact=1")
+          print("COMPOSITE_PACKAGE_SOURCE_SCOPE_OK exact_parent=1 paths=7 production_unchanged=1 original_test_append=1 test_only_fresh_reference_span_exact=1 native_menu_witness_append_exact=1 release_profile_exact=1")
           PY
           python -m py_compile ../qa-trabalho/integracao/approved_native_visual_package.py ../qa-trabalho/integracao/approved_native_visual_windows_gui.py
       - uses: dtolnay/rust-toolchain@stable
