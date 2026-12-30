@@ -29747,8 +29747,8 @@ fn silverfish_native_hide_material_diagnostic(){
     println!("SILVERFISH_HIDE_CORRECTION_OK actual_cases=6 ordinary_existing_positive=3 mossy_cobble_refusal=1 mossy_bricks_conservation=1 dirt_refusal=1 actual_cold=2");
 }
 
-// Native vertex/registry diagnosis of the current variant-3 material.
-// The other registry is a local test-only projection, not a production fix.
+// Actual corrected native variant-3 material compared with a local
+// test-only reverse projection of the historical registry.
 #[cfg(all(test,feature="qa-masmorra"))]
 #[test]
 fn infested_variant3_native_visual_projection_diagnostic(){
@@ -29765,15 +29765,15 @@ fn infested_variant3_native_visual_projection_diagnostic(){
     app.world=World::new(SEED);
     app.survival=SurvivalState::new();
     let original=&app.world.registry;
-    let projected=original.qa_project_mossy_infestation_visual();
-    let projected_items=app.items.qa_project_mossy_infestation_visual();
-    assert_eq!(original.get(block).tiles,[old;3]);
-    assert_eq!(projected.get(block).tiles,[new;3]);
+    let projected=original.qa_project_legacy_mossy_infestation_visual();
+    let projected_items=app.items.qa_project_legacy_mossy_infestation_visual();
+    assert_eq!(original.get(block).tiles,[new;3]);
+    assert_eq!(projected.get(block).tiles,[old;3]);
     assert_eq!(original.get(MOSSY_COBBLESTONE).tiles,[old;3]);
     assert_eq!(original.get(MOSSY_STONE_BRICKS).tiles,[new;3]);
     assert_eq!(app.items.get(item).unwrap().places,Some(block));
-    assert_eq!(app.items.get(item).unwrap().tile,old);
-    assert_eq!(projected_items.get(item).unwrap().tile,new);
+    assert_eq!(app.items.get(item).unwrap().tile,new);
+    assert_eq!(projected_items.get(item).unwrap().tile,old);
     assert_eq!(app.items.get(ITEM_MOSSY_COBBLESTONE).unwrap().tile,old);
     assert_eq!(app.items.get(ITEM_MOSSY_STONE_BRICKS).unwrap().tile,new);
     assert_eq!(crate::vanilla_loot::block_vanilla_id(block),None);
@@ -29792,9 +29792,9 @@ fn infested_variant3_native_visual_projection_diagnostic(){
             assert_eq!(actual.quad_count(),6);assert_eq!(actual.vertices.len(),24);
             assert!(actual.transparent_vertices.is_empty());
             if id==block{
-                assert!(actual.vertices.iter().all(|v|v.tile==u32::from(old)));
-                assert!(proposed.vertices.iter().all(|v|v.tile==u32::from(new)));
-                for v in &mut actual.vertices{v.tile=u32::from(new);}
+                assert!(actual.vertices.iter().all(|v|v.tile==u32::from(new)));
+                assert!(proposed.vertices.iter().all(|v|v.tile==u32::from(old)));
+                for v in &mut actual.vertices{v.tile=u32::from(old);}
                 changed+=1;
             }
             assert_eq!(actual,proposed,"native mesh delta outside variant3: {name} {}",id.0);
@@ -29809,7 +29809,7 @@ fn infested_variant3_native_visual_projection_diagnostic(){
         let mut count=0;
         for (a,b) in before.iter().zip(after){
             let mut expected=*a;
-            if a.tile==u32::from(old){expected.tile=u32::from(new);count+=1;}
+            if a.tile==u32::from(new){expected.tile=u32::from(old);count+=1;}
             assert_eq!(bytemuck::bytes_of(&expected),bytemuck::bytes_of(b));
         }
         count
@@ -29823,7 +29823,7 @@ fn infested_variant3_native_visual_projection_diagnostic(){
     let after_slot=app.slot_view(app.held_stack());
     let (held_after,_)=app.viewmodel_vertices(16./9.,0.);
     assert_eq!(compare_vertices(&held_before,&held_after),36);
-    assert_eq!(before_slot.tile,old);assert_eq!(after_slot.tile,new);
+    assert_eq!(before_slot.tile,new);assert_eq!(after_slot.tile,old);
     assert_eq!(before_slot.name,after_slot.name);assert_eq!(before_slot.color,after_slot.color);
     assert_eq!(before_slot.accent,after_slot.accent);assert_eq!(before_slot.count,after_slot.count);
     assert_eq!(before_slot.icon,IconKind::Block);assert_eq!(after_slot.icon,IconKind::Block);
@@ -29840,5 +29840,5 @@ fn infested_variant3_native_visual_projection_diagnostic(){
     let sprite=SpriteAtlas::com_pacote(&atlas,None);
     assert!(!sprite.itens.contains_key(&item));assert!(!sprite.drop_layers.contains_key(&item));
     assert_eq!(sprite.primeira_camada,crate::texture::atlas_layers());
-    println!("INFESTED_VARIANT3_NATIVE_PROJECTION_OK actual_tile={old} projected_tile={new} native_terrain=24 native_inventory=24 native_drop=36 native_held=36 unchanged_mesh_controls=14 hotbar_seed_only=1 cube_no_sprite_allocation=1 base_layers={} sprite_total={} projection_only=1",sprite.primeira_camada,sprite.total_camadas());
+    println!("INFESTED_VARIANT3_NATIVE_CORRECTED_OK actual_tile={new} legacy_projection_tile={old} native_terrain=24 native_inventory=24 native_drop=36 native_held=36 unchanged_mesh_controls=14 hotbar_seed_only=1 cube_no_sprite_allocation=1 base_layers={} sprite_total={} actual_correction=1 legacy_projection=1",sprite.primeira_camada,sprite.total_camadas());
 }

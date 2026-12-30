@@ -1,7 +1,7 @@
-name: Infested variant-3 native material and menu cap diagnostic only
+name: Infested variant-3 native material and menu cap correction QA
 on:
   push:
-    branches: ['dot/qa-infested-variant3-visual-diagnostic']
+    branches: ['dot/qa-infested-variant3-visual-fix']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,45 +18,62 @@ env:
   CARGO_PROFILE_TEST_OPT_LEVEL: '1'
   CARGO_PROFILE_TEST_INCREMENTAL: 'false'
 jobs:
-  native-visual-diagnostic:
+  native-visual-correction:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 100
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Exact parent and four test-only source suffixes
+      - name: Exact lineage and two narrowly bounded production changes
         shell: bash
         run: |
           python - <<'PY'
           import pathlib,subprocess
-          base="d0aeb8cdfa2e98ec9ca3a6ca60652529227f16cb"
+          base="2e138ad9cc9a1ba7c294d234176f7e7fd7457e51"
+          runtime="d0aeb8cdfa2e98ec9ca3a6ca60652529227f16cb"
           assert subprocess.check_output(["git","rev-parse","HEAD^"],encoding="utf-8").strip()==base
+          assert subprocess.check_output(["git","rev-parse","HEAD^^"],encoding="utf-8").strip()==runtime
           paths=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],encoding="utf-8").splitlines())
-          assert paths=={"jogo/src/block.rs","jogo/src/item.rs","jogo/src/render/mod.rs",
-                         "jogo/src/texpack_inventory_models.rs",".github/workflows/audit-infested-variant3-visual.yml",
+          assert paths=={"jogo/src/masmorra.rs","jogo/src/texpack.rs","jogo/src/block.rs","jogo/src/item.rs",
+                         "jogo/src/render/mod.rs","jogo/src/texpack_inventory_models.rs","jogo/src/hud.rs",
+                         ".github/workflows/audit-infested-variant3-visual.yml",
                          "jogo/docs/infested-variant3-visual-diagnostic.md"},paths
-          for path,helper in [
-              ("jogo/src/block.rs",b"impl BlockRegistry"),
-              ("jogo/src/item.rs",b"impl ItemRegistry"),
-              ("jogo/src/render/mod.rs",b"fn infested_variant3_native_visual_projection_diagnostic("),
-              ("jogo/src/texpack_inventory_models.rs",b"fn infested_variant3_local_menu_projection_diagnostic("),
-          ]:
+          def data(path):
               old=subprocess.check_output(["git","show",base+":"+path])
               new=subprocess.check_output(["git","show","HEAD:"+path])
               assert pathlib.Path(path).read_bytes().replace(b"\r\n",b"\n")==new
-              assert new.startswith(old),"existing bytes changed: "+path
-              suffix=new[len(old):]
+              return old,new
+          old,new=data("jogo/src/masmorra.rs")
+          a=b"        TILE_MOSSY_COBBLESTONE,\n        tile(1),"
+          b=b"        TILE_MOSSY_STONE_BRICKS,\n        tile(1),"
+          assert old.count(a)==1 and new==old.replace(a,b)
+          old,new=data("jogo/src/texpack.rs")
+          a=b"fn pack_menu_icon_atlas(models: &mut HashMap<&'static str,inventory_models::InventoryModelSprite>) -> Option<Image> {\n    const SIZE:usize=48;\n    const PITCH:usize=50;\n    const COLS:usize=16;\n    let mut names: Vec<_>=models.iter().filter_map(|(&name,model)|\n        model.atlas_image.as_ref().filter(|img| img.width==48 && img.height==48\n            && img.rgba.chunks_exact(4).any(|p|p[3]!=0)).map(|_|name)).collect();\n    names.sort_unstable();\n    if names.is_empty() { return None; }\n    names.truncate(COLS*32);"
+          b=b"const MENU_ICON_ATLAS_CAPACITY:usize=16*32;\n\nfn menu_icon_atlas_eligible(model:&inventory_models::InventoryModelSprite)->bool{\n    model.atlas_image.as_ref().is_some_and(|img|img.width==48&&img.height==48\n        &&img.rgba.chunks_exact(4).any(|p|p[3]!=0))\n}\n\n#[cfg(feature=\"qa-masmorra\")]\nfn preserve_infested_variant3_menu_cap(\n    tiles:&HashMap<u16,Image>,\n    placement:&std::collections::HashSet<&'static str>,\n    models:&mut HashMap<&'static str,inventory_models::InventoryModelSprite>,\n)->bool{\n    let name=crate::masmorra::NOMES[3];\n    // Only the newly eligible local placement raster can displace an\n    // unrelated name. Retain its existing small native raster at capacity.\n    if tiles.contains_key(&tex::TILE_MOSSY_COBBLESTONE)\n        || !tiles.contains_key(&tex::TILE_MOSSY_STONE_BRICKS)\n        || !placement.contains(name)\n        || !models.get(name).is_some_and(menu_icon_atlas_eligible){\n        return false;\n    }\n    let mut other=0usize;let mut preceding=0usize;\n    for (&key,model) in models.iter(){\n        if key!=name&&menu_icon_atlas_eligible(model){\n            other+=1;if key<name{preceding+=1;}\n        }\n    }\n    if other<MENU_ICON_ATLAS_CAPACITY||preceding>=MENU_ICON_ATLAS_CAPACITY{return false;}\n    let Some(model)=models.get_mut(name)else{return false;};\n    model.atlas_image=None;\n    true\n}\n\nfn pack_menu_icon_atlas(models: &mut HashMap<&'static str,inventory_models::InventoryModelSprite>) -> Option<Image> {\n    const SIZE:usize=48;\n    const PITCH:usize=50;\n    const COLS:usize=16;\n    let mut names: Vec<_>=models.iter().filter_map(|(&name,model)|\n        menu_icon_atlas_eligible(model).then_some(name)).collect();\n    names.sort_unstable();\n    if names.is_empty() { return None; }\n    names.truncate(MENU_ICON_ATLAS_CAPACITY);"
+          assert old.count(a)==1
+          expected=old.replace(a,b)
+          a=b"    let menu_icon_atlas = pack_menu_icon_atlas(&mut inventory_models);"
+          b=b'    #[cfg(feature="qa-masmorra")]\n    preserve_infested_variant3_menu_cap(&tiles,&baked.placement,&mut inventory_models);\n    let menu_icon_atlas = pack_menu_icon_atlas(&mut inventory_models);'
+          assert expected.count(a)==1 and new==expected.replace(a,b)
+          for path,marker in [
+              ("jogo/src/block.rs",b"impl BlockRegistry"),("jogo/src/item.rs",b"impl ItemRegistry"),
+              ("jogo/src/render/mod.rs",b"fn infested_variant3_native_visual_projection_diagnostic("),
+              ("jogo/src/texpack_inventory_models.rs",b"fn infested_variant3_local_menu_projection_diagnostic("),
+              ("jogo/src/hud.rs",b"fn qa_variant3_menu_fallback_geometry("),
+          ]:
+              old,new=data(path)
+              original=subprocess.check_output(["git","show",runtime+":"+path])
+              assert old.startswith(original) and new.startswith(original),"pre-diagnostic bytes changed "+path
+              suffix=new[len(original):]
               assert suffix.count(b'#[cfg(all(test,feature="qa-masmorra"))]')==1
-              assert suffix.count(helper)==1
-          for path in ["jogo/src/masmorra.rs","jogo/src/texture.rs","jogo/src/texpack.rs","jogo/src/hud.rs","jogo/src/meshing.rs","jogo/src/viewmodel.rs"]:
-              assert subprocess.check_output(["git","show",base+":"+path])==subprocess.check_output(["git","show","HEAD:"+path])
-          print("INFESTED_VARIANT3_VISUAL_SOURCE_SCOPE_OK exact_parent=1 paths=6 source_prefixes_exact=4 production_unchanged=1")
+              assert suffix.count(marker)==1
+          print("INFESTED_VARIANT3_CORRECTION_SCOPE_OK exact_parent=1 paths=9 mapping_line=1 targeted_cap_guard=1 old_runtime_prefixes=5")
           PY
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -69,27 +86,86 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: jogo -> target
-      - name: Actual native terrain inventory drop held routes and local registry projection
+      - name: Verbatim exact previous diagnostic with no production changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          original="$RUNNER_TEMP/infested-variant3-original"
+          git worktree add --detach "$original" 2e138ad9cc9a1ba7c294d234176f7e7fd7457e51
+          test "$(git -C "$original" rev-parse HEAD)" = 2e138ad9cc9a1ba7c294d234176f7e7fd7457e51
+          git -C "$original" diff --exit-code
+          cd "$original/jogo"
+          cargo test --locked --no-default-features --features main-consolidada --lib render::infested_variant3_native_visual_projection_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/variant3-original-native.log"
+          grep -q 'INFESTED_VARIANT3_NATIVE_PROJECTION_OK actual_tile=168 projected_tile=998' "$RUNNER_TEMP/variant3-original-native.log"
+          cargo test --locked --no-default-features --features main-consolidada --lib texpack::inventory_models::infested_variant3_local_menu_projection_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/variant3-original-local.log"
+          grep -q 'INFESTED_VARIANT3_LOCAL_DIAGNOSTIC_OK four_synthetic_sources=4 actual_importer_rebake=4 cap_real_packer=1 no_user_art=1' "$RUNNER_TEMP/variant3-original-local.log"
+          grep -q 'INFESTED_VARIANT3_MENU_CAP_DIAGNOSTIC_OK names_before=512 names_projected=513 unrelated_packed_displaced=1' "$RUNNER_TEMP/variant3-original-local.log"
+          git diff --exit-code
+      - name: Actual corrected native terrain inventory drop held and hotbar seed
         shell: bash
         working-directory: jogo
         run: |
           set -euo pipefail
-          cargo test --locked --no-default-features --features main-consolidada --lib render::infested_variant3_native_visual_projection_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-variant3-native.log"
-          grep -q 'INFESTED_VARIANT3_NATIVE_PROJECTION_OK' "$RUNNER_TEMP/infested-variant3-native.log"
-      - name: Four synthetic actual importer cases and actual menu capacity projection
+          cargo test --locked --no-default-features --features main-consolidada --lib render::infested_variant3_native_visual_projection_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/variant3-corrected-native.log"
+          grep -q 'INFESTED_VARIANT3_NATIVE_CORRECTED_OK actual_tile=998 legacy_projection_tile=168 native_terrain=24 native_inventory=24 native_drop=36 native_held=36 unchanged_mesh_controls=14 hotbar_seed_only=1 cube_no_sprite_allocation=1 base_layers=1330 sprite_total=1956' "$RUNNER_TEMP/variant3-corrected-native.log"
+      - name: Corrected actual importer four sources and actual guarded capacity paths
         shell: bash
         working-directory: jogo
         run: |
           set -euo pipefail
-          cargo test --locked --no-default-features --features main-consolidada --lib texpack::inventory_models::infested_variant3_local_menu_projection_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/infested-variant3-local.log"
-          [ "$(grep -c 'INFESTED_VARIANT3_MENU_PROJECTION case=' "$RUNNER_TEMP/infested-variant3-local.log")" -eq 4 ]
-          grep -q 'INFESTED_VARIANT3_MENU_CAP_DIAGNOSTIC_OK names_before=512 names_projected=513 unrelated_packed_displaced=1 unrelated_packed_shifted=511 fallback_pixels_retained=512 projection_only=1' "$RUNNER_TEMP/infested-variant3-local.log"
-          grep -q 'INFESTED_VARIANT3_LOCAL_DIAGNOSTIC_OK four_synthetic_sources=4 actual_importer_rebake=4 cap_real_packer=1 no_user_art=1' "$RUNNER_TEMP/infested-variant3-local.log"
+          cargo test --locked --no-default-features --features main-consolidada --lib texpack::inventory_models::infested_variant3_local_menu_projection_diagnostic -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/variant3-corrected-local.log"
+          [ "$(grep -c 'INFESTED_VARIANT3_MENU_PROJECTION case=' "$RUNNER_TEMP/variant3-corrected-local.log")" -eq 4 ]
+          [ "$(grep -c 'INFESTED_VARIANT3_CAP_CORRECTED case=' "$RUNNER_TEMP/variant3-corrected-local.log")" -eq 5 ]
+          grep -q 'INFESTED_VARIANT3_CAP_FALLBACK_OK target_local=1 personal_width=16 creative_width=16' "$RUNNER_TEMP/variant3-corrected-local.log"
+          grep -q 'INFESTED_VARIANT3_LOCAL_CORRECTION_OK four_synthetic_sources=4 actual_importer_rebake=4 cap_cases=5 both_cap_nontrigger=1 route_guards=3 no_user_art=1' "$RUNNER_TEMP/variant3-corrected-local.log"
+      - name: Independently build exact previous and current production base/sprite bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/infested-variant3-original/jogo"
+          current="$GITHUB_WORKSPACE/jogo"
+          out="$RUNNER_TEMP/variant3-atlas-bytes"
+          mkdir "$out"
+          mkdir "$out/prior" "$out/current"
+          cat > "$out/atlas_bytes.rs" <<'RS'
+          use std::io::Write;
+          fn main(){
+              let folder=std::path::PathBuf::from(std::env::args_os().nth(1).expect("fresh witness directory"));
+              let terrain=jogo_voxel::texture::generate_atlas();
+              let sprites=jogo_voxel::viewmodel::SpriteAtlas::construir(&terrain);
+              assert_eq!(sprites.primeira_camada,1330);
+              assert_eq!(sprites.total_camadas(),1956);
+              for (name,bytes) in [("terrain.rgba",terrain.as_slice()),("sprite.rgba",sprites.camadas.as_slice())]{
+                  let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(name)).unwrap();
+                  f.write_all(bytes).unwrap();f.sync_all().unwrap();
+                  println!("VARIANT3_PRODUCTION_ATLAS_BYTES name={name} bytes={}",bytes.len());
+              }
+          }
+          RS
+          for label in prior current; do
+            if [ "$label" = prior ]; then work="$old"; else work="$current"; fi
+            test ! -e "$work/examples/infested_variant3_atlas_bytes.rs"
+            cp "$out/atlas_bytes.rs" "$work/examples/infested_variant3_atlas_bytes.rs"
+            (cd "$work" && git diff --exit-code && cargo run --locked --no-default-features --features main-consolidada --example infested_variant3_atlas_bytes -- "$out/$label") 2>&1 | tee "$RUNNER_TEMP/variant3-atlas-$label.log"
+          done
+          python - <<'PY' | tee "$RUNNER_TEMP/variant3-atlas-equality.log"
+          import os,pathlib,hashlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"variant3-atlas-bytes"
+          for name,layers in [("terrain.rgba",1330),("sprite.rgba",1956-1330)]:
+              a=(root/"prior"/name).read_bytes();b=(root/"current"/name).read_bytes()
+              assert len(a)==layers*64*64*4 and a==b
+              print(f"INFESTED_VARIANT3_PRODUCTION_ATLAS_EQUAL name={name} layers={layers} bytes={len(a)} sha256={hashlib.sha256(a).hexdigest()}")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: infested-variant3-visual-${{ matrix.os }}-logs
+          name: infested-variant3-visual-fix-${{ matrix.os }}-logs
           path: |
-            ${{ runner.temp }}/infested-variant3-native.log
-            ${{ runner.temp }}/infested-variant3-local.log
+            ${{ runner.temp }}/variant3-original-native.log
+            ${{ runner.temp }}/variant3-original-local.log
+            ${{ runner.temp }}/variant3-corrected-native.log
+            ${{ runner.temp }}/variant3-corrected-local.log
+            ${{ runner.temp }}/variant3-atlas-prior.log
+            ${{ runner.temp }}/variant3-atlas-current.log
+            ${{ runner.temp }}/variant3-atlas-equality.log
           if-no-files-found: warn

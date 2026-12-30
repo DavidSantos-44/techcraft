@@ -2862,21 +2862,21 @@ mod breeze_rod_alias_tests {
 // item constructor is changed by this diagnostic.
 #[cfg(all(test,feature="qa-masmorra"))]
 impl ItemRegistry {
-    pub(crate) fn qa_project_mossy_infestation_visual(&self)->Self {
+    pub(crate) fn qa_project_legacy_mossy_infestation_visual(&self)->Self {
         let id=ItemId(crate::masmorra::infestada(3).0);
         let old=crate::texture::TILE_MOSSY_COBBLESTONE;
         let new=crate::texture::TILE_MOSSY_STONE_BRICKS;
-        assert_eq!(self.get(id).unwrap().tile,old);
+        assert_eq!(self.get(id).unwrap().tile,new);
         assert_eq!(self.get(ITEM_MOSSY_STONE_BRICKS).unwrap().tile,new);
         let mut copy=Self{defs:self.defs.clone()};
         let mut changed=0;
         for def in &mut copy.defs{
-            if def.id==id{def.tile=new;changed+=1;}
+            if def.id==id{def.tile=old;changed+=1;}
         }
         assert_eq!(changed,1);
         for (before,after) in self.defs.iter().zip(&copy.defs){
             let mut expected=*before;
-            if before.id==id{expected.tile=new;}
+            if before.id==id{expected.tile=old;}
             assert_eq!(&expected,after);
         }
         copy
