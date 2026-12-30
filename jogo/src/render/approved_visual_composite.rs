@@ -170,27 +170,77 @@ mod on{
         a.player.pos=feet;a.player.vel=Vec3::ZERO;a.player.on_ground=true;
         let d=target-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
     }
+    fn native_reference(a:&App,id:u64)->Vec<GpuVertex>{
+        let mut out=Vec::new();
+        a.mob_vertices(&mut out,a.mobs.iter().find(|m|m.id==id).unwrap());
+        out
+    }
+    fn same_native_topology(a:&GpuVertex,b:&GpuVertex)->bool{
+        a.tile==b.tile&&a.uv.map(f32::to_bits)==b.uv.map(f32::to_bits)
+    }
+    fn native_position_delta(a:&GpuVertex,b:&GpuVertex)->f32{
+        let mut max=0.0f32;
+        for (x,y) in a.position.iter().zip(b.position){
+            if !x.is_finite()||!y.is_finite(){return f32::INFINITY;}
+            max=max.max((*x-y).abs());
+        }
+        max
+    }
+    fn reference_pair(before:&[GpuVertex],after:&[GpuVertex],id:u64,label:&str,elapsed:std::time::Duration){
+        let topology=!before.is_empty()&&before.len()==after.len()&&before.iter().zip(after).all(|(a,b)|same_native_topology(a,b));
+        let drift=if topology{before.iter().zip(after).map(|(a,b)|native_position_delta(a,b)).fold(0.0f32,f32::max)}else{f32::INFINITY};
+        println!("COMPOSITE_NATIVE_REFERENCE_PAIR id={id} phase={label} vertices={}/{} exact_tile_uv={topology} drift={drift:.6} cpu_ms={:.3}",before.len(),after.len(),elapsed.as_secs_f64()*1000.);
+        assert!(topology&&drift<0.05,"native reference drift/topology {id} {label}: topology={topology} drift={drift}");
+    }
+    fn dual_native_window(all:&[GpuVertex],before:&[GpuVertex],after:&[GpuVertex],id:u64,label:&str)->bool{
+        assert!(!before.is_empty()&&before.len()==after.len());
+        let mut topology_windows=0usize;let mut best=f32::INFINITY;
+        for rows in all.windows(before.len()){
+            if !rows.iter().zip(before).zip(after).all(|((a,b),c)|same_native_topology(a,b)&&same_native_topology(a,c)){continue;}
+            topology_windows+=1;
+            let max=rows.iter().zip(before).zip(after).map(|((a,b),c)|native_position_delta(a,b).max(native_position_delta(a,c))).fold(0.0f32,f32::max);
+            best=best.min(max);
+        }
+        println!("COMPOSITE_NATIVE_DUAL_WINDOW id={id} phase={label} exact_topology_windows={topology_windows} best_dual_position_delta={best:.6}");
+        // Both live reference poses must match the SAME contiguous mesh
+        // window at the unchanged <0.05 position tolerance.
+        best<0.05
+    }
     fn draw_mob(a:&mut App,id:u64,index:usize,expected_rig:bool){
         let pos=a.mobs.iter().find(|m|m.id==id).unwrap().pos;
         aim(a,pos+Vec3::new(0.,0.,4.),pos+Vec3::new(0.,0.7,0.));
-        let before=fingerprint(a);let mut original=Vec::new();
-        a.mob_vertices(&mut original,a.mobs.iter().find(|m|m.id==id).unwrap());
-        assert!(!original.is_empty()&&a.world.is_resident(pos.block_pos()));
-        let all=a.take_entity_frame_with_view(1.25,None);let count=upload(a);
+        let before=fingerprint(a);assert!(a.world.is_resident(pos.block_pos()));
+        // The generic native model uses the live wall clock. Bracket each
+        // actual CPU frame with fresh native samples before any GPU work.
+        let t=std::time::Instant::now();
+        let original=native_reference(a,id);
+        let all=a.take_entity_frame_with_view(1.25,None);
+        let after=native_reference(a,id);
+        reference_pair(&original,&after,id,"selected",t.elapsed());
+        let selected_dual=dual_native_window(&all,&original,&after,id,"selected");
+        let count=upload(a);
         if expected_rig{
-            assert!(count[index]>0&&!contains_native(&all,&original),"optional native draw or duplicate {id}");
+            assert!(count[index]>0&&!contains_native(&all,&original)&&!contains_native(&all,&after)&&!selected_dual,"optional native draw or duplicate {id}");
+            let gpu=std::time::Instant::now();
             let n=pixels(a,index,pos+Vec3::new(0.,0.6,0.));assert!(n>25,"native readback {id} {n}");
+            println!("COMPOSITE_NATIVE_GPU_READBACK id={id} pixels={n} gpu_ms={:.3}",gpu.elapsed().as_secs_f64()*1000.);
             // Hide only this renderer, preserving actual native body.
+            // Never compare a live fallback to a pre-readback idle pose.
             let g=a.gfx.as_mut().unwrap();
             let(mut cat,mut panda,mut camel)=(None,None,None);
             match index{1=>cat=g.felpa.take(),2=>panda=g.bambu.take(),3=>camel=g.duna.take(),_=>unreachable!()}
+            let t=std::time::Instant::now();
+            let legacy_before=native_reference(a,id);
             let legacy=a.take_entity_frame_with_view(1.25,None);
-            assert!(contains_native(&legacy,&original),"native fallback lost {id}");
+            let legacy_after=native_reference(a,id);
+            let elapsed=t.elapsed();
             let g=a.gfx.as_mut().unwrap();
             match index{1=>g.felpa=cat,2=>g.bambu=panda,3=>g.duna=camel,_=>unreachable!()}
+            reference_pair(&legacy_before,&legacy_after,id,"hidden",elapsed);
+            assert!(dual_native_window(&legacy,&legacy_before,&legacy_after,id,"hidden"),"native fallback lost {id}");
             println!("COMPOSITE_NATIVE_DRAW_OK id={id} index={index} pixels={n} no_duplicate=1 native_fallback=1");
         }else{
-            assert!(contains_native(&all,&original),"existing mapped/unknown UV body changed");
+            assert!(selected_dual,"existing mapped/unknown UV body changed");
             println!("COMPOSITE_PANDA_LEGACY_UV_OK id={id} vertices={} exact_tile_uv=1",original.len());
         }
         assert_eq!(fingerprint(a),before);
