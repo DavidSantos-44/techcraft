@@ -24,16 +24,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
       - name: Exact isolated geometry-only source and prior
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = d2492fa4e82c15c798dba1733af00a16ad2e1fc7
-          test "$(git rev-parse HEAD~2)" = 3b4d24500d1e6b6801908ac7473991e074d497c7
+          test "$(git rev-parse HEAD^)" = 5f9d19c235b6068525642ab58e746b8a6e8eab80
+          test "$(git rev-parse HEAD~2)" = d2492fa4e82c15c798dba1733af00a16ad2e1fc7
+          test "$(git rev-parse HEAD~3)" = 3b4d24500d1e6b6801908ac7473991e074d497c7
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/gate-ordinary-magma-physical-geometry.yml
-          test "$(git diff --name-only HEAD~2 HEAD | sort)" = "$(printf '%s\n' .github/workflows/gate-ordinary-magma-physical-geometry.yml docs/QA-ORDINARY-MAGMA-PHYSICAL-GEOMETRY.md qa-trabalho/integracao/ordinary_magma_physical_geometry.rs)"
-          test "$(git diff --diff-filter=A --name-only HEAD~2 HEAD | wc -l)" -eq 3
-          git diff --exit-code HEAD~2 HEAD -- jogo
+          test "$(git diff --name-only HEAD~3 HEAD | sort)" = "$(printf '%s\n' .github/workflows/gate-ordinary-magma-physical-geometry.yml docs/QA-ORDINARY-MAGMA-PHYSICAL-GEOMETRY.md qa-trabalho/integracao/ordinary_magma_physical_geometry.rs)"
+          test "$(git diff --diff-filter=A --name-only HEAD~3 HEAD | wc -l)" -eq 3
+          git diff --exit-code HEAD~3 HEAD -- jogo
           test "$(git rev-parse HEAD:qa-trabalho/integracao/ordinary_magma_physical_geometry.rs)" = 6c99ec1edde486f8f2ad96ecac68ac59c7314833
           test "$(git rev-parse HEAD:docs/QA-ORDINARY-MAGMA-PHYSICAL-GEOMETRY.md)" = 4acc03b5d49c85b9f3d442e450ff8162ceb65e7b
           test "$(git rev-parse HEAD:jogo/src/perf.rs)" = 7d41266a9414b4eeb3c2fc8cf3296bd04da5db31
@@ -106,7 +107,13 @@ jobs:
             if [ "$RUNNER_OS" = Windows ]; then p="$p.exe"; fi
             run_positive "$evidence/$ref-self-test.log" "$evidence/$ref-self-test.stderr" self-test
             if [ "$ref" = current ]; then
-              test "$(sha256sum "$evidence/$ref-self-test.log" | cut -d ' ' -f1)" = d99cb4d281d9c8295d10fb3b6ce947840a7f3adad4349fce0c724401cf2c4888
+              python - "$evidence/$ref-self-test.log" <<'PY'
+          import hashlib, pathlib, sys
+          raw = pathlib.Path(sys.argv[1]).read_bytes()
+          digest = hashlib.sha256(raw).hexdigest()
+          print(f"MAGMA_GEOMETRY_SELF_TEST_RAW_SHA256 size={len(raw)} sha={digest}", flush=True)
+          assert len(raw) == 11025 and digest == "d99cb4d281d9c8295d10fb3b6ce947840a7f3adad4349fce0c724401cf2c4888"
+          PY
             fi
             test "$(grep -c '^MAGMA_PHYSICAL_GEOMETRY_OK ' "$evidence/$ref-self-test.log")" -eq 5
             for wh in 800x600 1024x768 1000x700 1016x731 1920x1080; do
