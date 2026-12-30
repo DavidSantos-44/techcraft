@@ -13353,7 +13353,14 @@ impl App {
         let nausea_ticks=|st:&SurvivalState|st.effects.get(EffectKind::Nausea)
             .map_or(0,|e|(f64::from(e.remaining)*20.0-1e-4).ceil().max(0.0) as u32);
         let before=nausea_ticks(&self.survival);
-        self.survival.tick(dt);
+        use crate::{shell::Difficulty,survival::StarvationPolicy};
+        let policy=match self.settings.difficulty{
+            Difficulty::Peaceful=>StarvationPolicy::Peaceful,
+            Difficulty::Easy=>StarvationPolicy::Easy,
+            Difficulty::Normal=>StarvationPolicy::Normal,
+            Difficulty::Hard=>StarvationPolicy::Hard,
+        };
+        self.survival.tick_with_starvation(dt,policy);
         let after=nausea_ticks(&self.survival);
         self.nausea_camera.advance_frame(dt,before,after);
     }
@@ -29364,30 +29371,26 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 mod approved_visual_186_198;
 
 
-// BEGIN ordinary starvation difficulty diagnostic (test only).
+// BEGIN ordinary starvation policy proof (test only).
 #[cfg(all(test,feature="render"))]
-mod ordinary_starvation_difficulty_diagnostic {
+mod ordinary_starvation_policy_proof {
     use super::*;
-    use crate::shell::Difficulty;
-    const OBSERVATION_STEPS:usize=200;
+    use crate::{block::AIR,shell::Difficulty,item::{ITEM_STONE,ITEM_TORCH,ITEM_TOTEM}};
+    use std::{fs,path::PathBuf};
     const DT:f32=0.05;
+    const OLD_PULSE:usize=81; // actual dual-final 9fc59e28 diagnostic
+    const STEPS:usize=200;
+    const FEET:Vec3=Vec3{x:8.5,y:241.,z:8.5};
+    const ROOT_MARKER:&[u8]=b"TECHCRAFT STARVATION POLICY DISPOSABLE 1\n";
 
-    fn authored(mode:GameMode,health:f32)->SurvivalState{
+    fn state(mode:GameMode,hp:f32)->SurvivalState{
         let mut s=SurvivalState::new();
-        s.mode=mode;s.health=health;s.hunger=0.;s.saturation=0.;s.exhaustion=0.;
-        assert!(s.effects.is_empty());assert_eq!(s.absorption(),0.);
-        assert!(s.inventory.slots.iter().all(Option::is_none));
-        assert!(s.offhand().is_none()&&s.armor.iter().all(Option::is_none));
-        s
+        s.mode=mode;s.health=hp;s.hunger=0.;s.saturation=0.;s.exhaustion=0.;s
     }
-    fn trace_app(a:&mut App,difficulty:Difficulty,mode:GameMode,health:f32)->Vec<u32>{
-        a.settings.difficulty=difficulty;
-        assert_eq!(a.settings.difficulty,difficulty);
-        a.survival=authored(mode,health);
-        let mut trace=Vec::with_capacity(OBSERVATION_STEPS);
-        for _ in 0..OBSERVATION_STEPS{
-            // Same method used by the actual ordinary App update; no
-            // forced GUI, running world, damage call, or timer threshold.
+    fn trace_app(a:&mut App,d:Difficulty,mode:GameMode,hp:f32)->Vec<u32>{
+        a.settings.difficulty=d;a.survival=state(mode,hp);
+        let mut trace=Vec::new();
+        for _ in 0..STEPS{
             a.tick_survival_effects(DT);
             assert_eq!(a.survival.hunger,0.);
             assert_eq!(a.survival.saturation,0.);
@@ -29398,45 +29401,243 @@ mod ordinary_starvation_difficulty_diagnostic {
         }
         trace
     }
-    fn trace_direct(mode:GameMode,health:f32)->Vec<u32>{
-        let mut s=authored(mode,health);
-        (0..OBSERVATION_STEPS).map(|_|{s.tick(DT);s.health.to_bits()}).collect()
+    fn direct(mode:GameMode,hp:f32)->Vec<u32>{
+        let mut s=state(mode,hp);
+        (0..STEPS).map(|_|{s.tick(DT);s.health.to_bits()}).collect()
     }
-    fn first(trace:&[u32],initial:f32)->Option<(usize,f32)>{
-        trace.iter().enumerate().find(|(_,bits)|**bits!=initial.to_bits())
-            .map(|(i,bits)|(i+1,f32::from_bits(*bits)))
+    fn first(t:&[u32],hp:f32)->Option<(usize,f32)>{
+        t.iter().enumerate().find(|(_,b)|**b!=hp.to_bits())
+            .map(|(i,b)|(i+1,f32::from_bits(*b)))
     }
 
     #[test]
-    fn ordinary_starvation_difficulty_app_observed(){
-        // Construction only, silent audio and no save/init_shell or
-        // actual OS/window; one App reused with fresh native player state.
+    fn ordinary_starvation_policy_actual_settings(){
         let mut app=Box::new(App::build(AudioEngine::silent_for_test));
-        for health in [11.,9.,2.,1.]{
-            let normal=trace_app(&mut app,Difficulty::Normal,GameMode::Survival,health);
-            assert_eq!(normal,trace_direct(GameMode::Survival,health));
-            let pulse=first(&normal,health);
-            if health>1.{
-                let (step,next)=pulse.expect("first native starvation pulse within observation window");
-                assert!((1..=OBSERVATION_STEPS).contains(&step));assert_eq!(next,health-1.);
-            }else{
-                assert!(pulse.is_none());assert!(normal.iter().all(|b|*b==1.0f32.to_bits()));
-            }
-            for difficulty in [Difficulty::Normal,Difficulty::Peaceful,Difficulty::Easy,Difficulty::Hard]{
-                let trace=trace_app(&mut app,difficulty,GameMode::Survival,health);
-                assert_eq!(trace,normal,"actual difficulty currently absent from native starvation path");
-                let first=first(&trace,health);
-                let(step,next)=first.unwrap_or((0,health));
-                println!("STARVATION_APP_OBSERVED difficulty={difficulty:?} start_hp={health} first_step={step} first_hp={next} final_hp={} observed_steps={} normal_trace_exact=1",f32::from_bits(*trace.last().unwrap()),OBSERVATION_STEPS);
+        for hp in [11.,10.5,10.,9.,2.,1.5,1.,0.5]{
+            let normal=trace_app(&mut app,Difficulty::Normal,GameMode::Survival,hp);
+            assert_eq!(normal,direct(GameMode::Survival,hp));
+            let old=if hp>1.{Some((OLD_PULSE,(hp-1.).max(1.)))}else{None};
+            assert_eq!(first(&normal,hp),old);
+            for d in [Difficulty::Peaceful,Difficulty::Easy,Difficulty::Hard]{
+                let trace=trace_app(&mut app,d,GameMode::Survival,hp);
+                let expected=match d{
+                    Difficulty::Peaceful=>None,
+                    Difficulty::Easy if hp>10.=>Some((OLD_PULSE,hp-1.)),
+                    Difficulty::Easy=>None,
+                    Difficulty::Hard=>Some((OLD_PULSE,hp-1.)),
+                    _=>unreachable!(),
+                };
+                assert_eq!(first(&trace,hp),expected);
+                if d==Difficulty::Easy{
+                    let final_hp=if hp>10.{hp-1.}else{hp};
+                    assert_eq!(f32::from_bits(*trace.last().unwrap()),final_hp);
+                }
+                if d==Difficulty::Peaceful{assert!(trace.iter().all(|b|*b==hp.to_bits()));}
+                if d==Difficulty::Hard&&hp<=2.{
+                    assert!(app.survival.is_dead());
+                    let dead_step=if hp<=1.{OLD_PULSE}else{2*OLD_PULSE};
+                    assert!(trace[dead_step-1..].iter().all(|b|f32::from_bits(*b)<=0.));
+                }
+                println!("STARVATION_POLICY_TRACE difficulty={d:?} start_hp={hp} first={expected:?} final_hp={}",f32::from_bits(*trace.last().unwrap()));
             }
         }
-        for difficulty in [Difficulty::Normal,Difficulty::Peaceful,Difficulty::Easy,Difficulty::Hard]{
-            let trace=trace_app(&mut app,difficulty,GameMode::Creative,9.);
-            assert_eq!(trace,trace_direct(GameMode::Creative,9.));
+        for d in [Difficulty::Peaceful,Difficulty::Easy,Difficulty::Normal,Difficulty::Hard]{
+            let trace=trace_app(&mut app,d,GameMode::Creative,9.);
+            assert_eq!(trace,direct(GameMode::Creative,9.));
             assert!(trace.iter().all(|b|*b==9.0f32.to_bits()));
-            println!("STARVATION_CREATIVE_CONTROL difficulty={difficulty:?} hp=9 observed_steps={OBSERVATION_STEPS}");
+            // Ordinary full-hunger regeneration and exhaustion are the
+            // same as the public legacy direct path in every difficulty.
+            let mut s=SurvivalState::new();s.health=9.;s.saturation=5.;
+            let mut expected=s.clone();app.survival=s;app.settings.difficulty=d;
+            for _ in 0..200{
+                expected.tick(DT);app.tick_survival_effects(DT);
+                assert_eq!((app.survival.health,app.survival.hunger,app.survival.saturation,app.survival.exhaustion),
+                    (expected.health,expected.hunger,expected.saturation,expected.exhaustion));
+            }
         }
-        println!("ORDINARY_STARVATION_DIFFICULTY_DIAGNOSTIC_OK actual_App_method=1 mode_traces=16 creative=4 direct_normal_exact=4 no_world_or_GUI=1");
+        println!("STARVATION_POLICY_SETTINGS_OK normal_direct=8 easy_fractional_crossing=1 normal_floor=1 hard_fractional=1 peaceful_no_hunger_damage_only=1 creative=4 regen=4 cadence={OLD_PULSE}");
+    }
+
+    struct TempCwd{old:PathBuf}
+    impl Drop for TempCwd{fn drop(&mut self){std::env::set_current_dir(&self.old).unwrap();}}
+    fn root()->(PathBuf,TempCwd){
+        let root=PathBuf::from(std::env::var_os("TC_STARVE_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();
+        let root=root.canonicalize().unwrap();
+        fs::write(root.join("starvation-disposable.txt"),ROOT_MARKER).unwrap();
+        let old=std::env::current_dir().unwrap();
+        std::env::set_current_dir(&root).unwrap();
+        (root,TempCwd{old})
+    }
+    fn native_fixture(root:&Path,name:&str,hp:f32)->(Box<App>,WorldEntry){
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 2..=13{for z in 2..=13{for y in 240..=247{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==240{STONE}else{AIR});
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        a.player=Player::new(FEET);a.spawn=FEET;a.world_spawn=FEET;a.fall_peak_y=FEET.y;a.was_on_ground=true;
+        a.settings.difficulty=Difficulty::Hard;a.survival=state(GameMode::Survival,hp);
+        a.screen=ShellScreen::Playing;a.keys.clear();a.eco=None;a.eco_texto=None;
+        a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();
+        a.current_world=Some(crate::shell::create_world_entry(&root.join("mundos"),name,197,GameMode::Survival.name()).unwrap());
+        let entry=a.current_world.clone().unwrap();
+        assert!(!entry.slug.starts_with("qa-"));
+        (a,entry)
+    }
+    fn full_frame(a:&mut App){
+        assert!(a.update_world_if_playing(DT));
+        assert!((a.player.pos.y-FEET.y).abs()<0.01);
+    }
+    fn cold_app(entry:&WorldEntry)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.settings.difficulty=Difficulty::Hard;a.current_world=Some(entry.clone());
+        a.load_save_from(&entry.save_path).unwrap();a.screen=ShellScreen::Playing;a
+    }
+
+    #[test]
+    fn ordinary_starvation_policy_native_death_and_cold(){
+        let (root,_cwd)=root();
+        let (mut a,entry)=native_fixture(&root,"Hard starvation death",1.);
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        a.survival.set_offhand(Some(ItemStack::new(&a.items,ITEM_TORCH,2)),&a.items).unwrap();
+        for i in 1..OLD_PULSE{
+            full_frame(&mut a);
+            assert_eq!(a.screen,ShellScreen::Playing,"premature death frame {i}");
+            assert_eq!(a.survival.health,1.);
+            assert_eq!(a.survival.hunger,0.);
+            assert!(a.drops.is_empty());
+        }
+        full_frame(&mut a);
+        assert_eq!(a.screen,ShellScreen::Death);
+        assert_eq!((a.survival.health,a.survival.hunger),(20.,20.));
+        assert!(a.survival.inventory.slots.iter().all(Option::is_none)&&a.survival.offhand().is_none());
+        assert_eq!(a.drops.len(),2);
+        assert_eq!(a.drops[0].stack,ItemStack::new(&a.items,ITEM_STONE,3));
+        assert_eq!(a.drops[1].stack,ItemStack::new(&a.items,ITEM_TORCH,2));
+        let rows=a.drops.clone();assert!(!a.update_world_if_playing(DT));assert_eq!(a.drops,rows);
+        // Real native Death → save_and_title routine, not a direct
+        // synthetic death call or an injected dropped item.
+        a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+        let raw=fs::read(&entry.save_path).unwrap();
+        let g=save::game_from_bytes(&raw).unwrap();
+        assert_eq!(g.world.drop_records(),rows.as_slice());
+        assert_eq!(g.player.as_ref().unwrap().survival.health,20.);
+        assert_eq!(g.player.as_ref().unwrap().survival.hunger,20.);
+        fs::write(root.join("hard-death.dvxl"),&raw).unwrap();
+        let cold=cold_app(&entry);
+        assert_eq!(cold.drops,rows);assert!(cold.survival.inventory.slots.iter().all(Option::is_none));
+        assert!(cold.survival.offhand().is_none());assert_eq!(fs::read(&entry.save_path).unwrap(),raw);
+        println!("STARVATION_NATIVE_DEATH_COLD_OK actual_update=1 cadence={OLD_PULSE} death_screen=1 stock_drops=2 no_replay=1 save_title=1 native_cold=1 health_reset=1");
+        drop(cold);drop(a);
+
+        let (mut partial,entry)=native_fixture(&root,"Hard starvation partial",2.);
+        for _ in 0..40{full_frame(&mut partial);assert_eq!(partial.survival.health,2.);}
+        assert!(partial.save_game(),"{}",partial.error_message);
+        let before=fs::read(&entry.save_path).unwrap();
+        fs::write(root.join("hard-partial.dvxl"),&before).unwrap();
+        let mut cold=cold_app(&entry);
+        assert_eq!((cold.survival.health,cold.survival.hunger),(2.,0.));
+        for _ in 40..OLD_PULSE-1{full_frame(&mut partial);assert_eq!(partial.survival.health,2.);}
+        full_frame(&mut partial);assert_eq!(partial.survival.health,1.);
+        // The existing native save never serializes starve_timer; cold
+        // retains health/hunger but starts a fresh observed cadence.
+        for _ in 0..OLD_PULSE-1{full_frame(&mut cold);assert_eq!(cold.survival.health,2.);}
+        full_frame(&mut cold);assert_eq!(cold.survival.health,1.);
+        assert_eq!(fs::read(&entry.save_path).unwrap(),before);
+        println!("STARVATION_PARTIAL_COLD_OK healthy_state_exact=1 elapsed_legacy_timer_not_saved=40 uninterrupted_remaining=41 cold_fresh={OLD_PULSE} bytes_unchanged=1");
+
+        for offhand in [false,true]{
+            let (mut a,_entry)=native_fixture(&root,if offhand{"Hard offhand totem"}else{"Hard main totem"},1.);
+            let totem=ItemStack::new(&a.items,ITEM_TOTEM,1);
+            let stone=ItemStack::new(&a.items,ITEM_STONE,2);
+            if offhand{
+                a.survival.inventory.slots[0]=Some(stone);a.survival.set_offhand(Some(totem),&a.items).unwrap();
+            }else{
+                a.survival.inventory.slots[0]=Some(totem);a.survival.inventory.slots[1]=Some(stone);
+            }
+            for _ in 0..OLD_PULSE-1{full_frame(&mut a);assert_eq!(a.survival.health,1.);}
+            full_frame(&mut a);
+            assert_eq!(a.screen,ShellScreen::Playing);assert_eq!(a.survival.health,1.);
+            assert_eq!(a.survival.inventory.count_item(ITEM_TOTEM),0);
+            assert!(a.survival.offhand().is_none());assert_eq!(a.survival.inventory.count_item(ITEM_STONE),2);
+            assert!(a.drops.is_empty());assert_eq!(a.survival.absorption(),8.);
+            assert_eq!(a.survival.effects.amplifier(EffectKind::Regeneration),Some(1));
+            assert_eq!(a.survival.effects.amplifier(EffectKind::Absorption),Some(1));
+            assert_eq!(a.survival.effects.amplifier(EffectKind::FireResistance),Some(0));
+            // The next native starvation pulse uses the current native
+            // damage absorption. No new Java damage-type claim is made.
+            for _ in 0..OLD_PULSE-1{a.tick_survival_effects(DT);assert_eq!(a.survival.absorption(),8.);}
+            a.tick_survival_effects(DT);assert_eq!(a.survival.absorption(),7.);
+            assert!(a.drops.is_empty());assert!(!a.survival.is_dead());
+            println!("STARVATION_NATIVE_TOTEM_OK offhand={offhand} consumed=1 actual_effects=3 absorption8_to7=1 no_death=1");
+        }
     }
 }
-// END ordinary starvation difficulty diagnostic.
+// END ordinary starvation policy proof.
+
+// BEGIN ordinary starvation exact prior controls (append-only test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_starvation_prior_controls {
+    use super::*;
+    use std::{fs,io::Write,path::PathBuf};
+    fn write_new(path:&Path,bytes:&[u8]){
+        let mut f=fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
+        f.write_all(bytes).unwrap();f.sync_all().unwrap();
+    }
+    #[test]
+    fn ordinary_starvation_legacy_control_bytes(){
+        use crate::shell::Difficulty;
+        let dir=PathBuf::from(std::env::var_os("TC_STARVE_NORMAL_WITNESS").expect("explicit witness"));
+        assert!(dir.is_absolute());fs::create_dir(&dir).unwrap();
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.settings.difficulty=Difficulty::Normal;
+        let mut out=String::new();
+        for (mode,hp,hunger,sat) in [
+            (GameMode::Survival,11.,0.,0.),(GameMode::Survival,1.5,0.,0.),
+            (GameMode::Survival,1.,0.,0.),(GameMode::Survival,9.,20.,5.),
+            (GameMode::Creative,9.,0.,0.)]{
+            let mut s=SurvivalState::new();s.mode=mode;s.health=hp;s.hunger=hunger;s.saturation=sat;
+            a.survival=s;
+            for frame in 0..200{
+                a.tick_survival_effects(0.05);
+                out.push_str(&format!("{mode:?} {hp} {hunger} {frame} {:08x} {:08x} {:08x} {:08x}\n",
+                    a.survival.health.to_bits(),a.survival.hunger.to_bits(),a.survival.saturation.to_bits(),a.survival.exhaustion.to_bits()));
+            }
+        }
+        let mut s=SurvivalState::new();s.health=2.;s.hunger=0.;s.saturation=0.;
+        a.survival=s;
+        for _ in 0..40{a.tick_survival_effects(0.05);}
+        let p=save::PlayerSave::new(Vec3::new(8.5,241.,8.5),0.,0.,Vec3::new(8.5,241.,8.5),a.survival.clone());
+        let raw=save::game_to_bytes(&World::new(197),Some(&p),&Default::default());
+        assert_eq!(save::game_from_bytes(&raw).unwrap().player.unwrap().survival.health,2.);
+        write_new(&dir.join("normal-traces.txt"),out.as_bytes());write_new(&dir.join("normal-save.dvxl"),&raw);
+        println!("STARVATION_LEGACY_CONTROL_BYTES_OK traces=5 frames=1000 save=1");
+    }
+    #[test]
+    fn ordinary_starvation_previous_reader_actual(){
+        use crate::item::{ITEM_STONE,ITEM_TORCH};
+        let dir=PathBuf::from(std::env::var_os("TC_STARVE_ROOT").expect("explicit witness"));
+        assert_eq!(fs::read(dir.join("starvation-disposable.txt")).unwrap(),b"TECHCRAFT STARVATION POLICY DISPOSABLE 1\n");
+        for name in ["hard-death.dvxl","hard-partial.dvxl"]{
+            let p=dir.join(name);let raw=fs::read(&p).unwrap();let g=save::game_from_bytes(&raw).unwrap();
+            let s=g.player.unwrap().survival;
+            if name=="hard-death.dvxl"{
+                assert_eq!((s.health,s.hunger),(20.,20.));
+                assert!(s.inventory.slots.iter().all(Option::is_none)&&s.offhand().is_none());
+                let rows=g.world.drop_records();assert_eq!(rows.len(),2);
+                let r=ItemRegistry::new();
+                assert_eq!(rows[0].stack,ItemStack::new(&r,ITEM_STONE,3));
+                assert_eq!(rows[1].stack,ItemStack::new(&r,ITEM_TORCH,2));
+            }else{
+                assert_eq!((s.health,s.hunger),(2.,0.));
+                assert!(g.world.drop_records().is_empty());
+            }
+            assert_eq!(fs::read(&p).unwrap(),raw);
+        }
+        println!("STARVATION_PREVIOUS_READER_OK actual_death=1 actual_partial=1 raw_unchanged=2");
+    }
+}
+// END ordinary starvation exact prior controls.

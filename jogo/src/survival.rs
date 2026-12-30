@@ -40,6 +40,11 @@ impl GameMode {
     }
 }
 
+/// App-selected starvation damage policy. Other food, exhaustion and
+/// regeneration behavior is deliberately unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StarvationPolicy { Peaceful, Easy, Normal, Hard }
+
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_HUNGER: f32 = 20.0;
 const MAX_AIR_SECONDS: f32 = 15.0;
@@ -269,6 +274,10 @@ impl SurvivalState {
 
     /// Avança vida/fome por `dt` segundos. Criativo não drena nem morre.
     pub fn tick(&mut self, dt: f32) {
+        self.tick_with_starvation(dt,StarvationPolicy::Normal);
+    }
+
+    pub(crate) fn tick_with_starvation(&mut self,dt:f32,policy:StarvationPolicy) {
         if !dt.is_finite() || dt <= 0.0 || self.is_dead() {
             return;
         }
@@ -339,14 +348,22 @@ impl SurvivalState {
         if self.hunger < REGEN_HUNGER || self.health >= MAX_HEALTH {
             self.regen_timer = 0.0;
         }
-        // Fome zero: perde 1 de vida a cada 4 s, mas para em 1 (não mata
-        // de fome sozinho nesta fase, igual ao fácil do clássico).
-        if self.hunger <= 0.0 && self.health > 1.0 {
+        // Starvation only: preserve the existing native pulse cadence,
+        // damage route and Normal floor. Easy is a pre-damage cutoff;
+        // no new fractional-health clamp is introduced. Peaceful does
+        // not change hunger/exhaustion/regeneration in this policy.
+        let eligible=match policy{
+            StarvationPolicy::Peaceful=>false,
+            StarvationPolicy::Easy=>self.health>10.0,
+            StarvationPolicy::Normal=>self.health>1.0,
+            StarvationPolicy::Hard=>!self.is_dead(),
+        };
+        if self.hunger <= 0.0 && eligible {
             self.starve_timer += dt;
             if self.starve_timer >= 4.0 {
                 self.starve_timer = 0.0;
                 self.damage(1.0);
-                self.health = self.health.max(1.0);
+                if policy==StarvationPolicy::Normal{self.health=self.health.max(1.0);}
             }
         } else {
             self.starve_timer = 0.0;

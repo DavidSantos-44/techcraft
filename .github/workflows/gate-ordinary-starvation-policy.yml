@@ -1,0 +1,142 @@
+name: Ordinary starvation difficulty policy
+on:
+  push:
+    branches: ['dot/qa-ordinary-starvation-policy']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  policy:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-starvation-policy
+      - name: Exact prior diagnostic and two runtime locations
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          python - <<'PY'
+          import subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          a="jogo/src/render/mod.rs";s="jogo/src/survival.rs"
+          paths=set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())
+          assert paths=={a,s,".github/workflows/gate-ordinary-starvation-policy.yml","docs/QA-ORDINARY-STARVATION-POLICY.md"}
+          old=git("show","HEAD^:"+a).split(b"\n\n// BEGIN ordinary starvation difficulty diagnostic (test only).",1)[0]
+          new=git("show","HEAD:"+a).split(b"\n\n// BEGIN ordinary starvation policy proof (test only).",1)[0]
+          before=b"        let before=nausea_ticks(&self.survival);\n        self.survival.tick(dt);\n        let after=nausea_ticks(&self.survival);"
+          after=b"        let before=nausea_ticks(&self.survival);\n        use crate::{shell::Difficulty,survival::StarvationPolicy};\n        let policy=match self.settings.difficulty{\n            Difficulty::Peaceful=>StarvationPolicy::Peaceful,\n            Difficulty::Easy=>StarvationPolicy::Easy,\n            Difficulty::Normal=>StarvationPolicy::Normal,\n            Difficulty::Hard=>StarvationPolicy::Hard,\n        };\n        self.survival.tick_with_starvation(dt,policy);\n        let after=nausea_ticks(&self.survival);"
+          assert old.count(before)==1 and new==old.replace(before,after,1)
+          old=git("show","HEAD^:"+s);new=git("show","HEAD:"+s)
+          policy=b"/// App-selected starvation damage policy. Other food, exhaustion and\n/// regeneration behavior is deliberately unchanged.\n#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub(crate) enum StarvationPolicy { Peaceful, Easy, Normal, Hard }\n\n"
+          a=b"    pub fn tick(&mut self, dt: f32) {\n        if !dt.is_finite() || dt <= 0.0 || self.is_dead() {"
+          b=b"    pub fn tick(&mut self, dt: f32) {\n        self.tick_with_starvation(dt,StarvationPolicy::Normal);\n    }\n\n    pub(crate) fn tick_with_starvation(&mut self,dt:f32,policy:StarvationPolicy) {\n        if !dt.is_finite() || dt <= 0.0 || self.is_dead() {"
+          c=("        // Fome zero: perde 1 de vida a cada 4 s, mas para em 1 (não mata\n"
+             "        // de fome sozinho nesta fase, igual ao fácil do clássico).\n"
+             "        if self.hunger <= 0.0 && self.health > 1.0 {\n"
+             "            self.starve_timer += dt;\n"
+             "            if self.starve_timer >= 4.0 {\n"
+             "                self.starve_timer = 0.0;\n"
+             "                self.damage(1.0);\n"
+             "                self.health = self.health.max(1.0);\n"
+             "            }\n"
+             "        } else {\n"
+             "            self.starve_timer = 0.0;\n"
+             "        }").encode()
+          d=b"        // Starvation only: preserve the existing native pulse cadence,\n        // damage route and Normal floor. Easy is a pre-damage cutoff;\n        // no new fractional-health clamp is introduced. Peaceful does\n        // not change hunger/exhaustion/regeneration in this policy.\n        let eligible=match policy{\n            StarvationPolicy::Peaceful=>false,\n            StarvationPolicy::Easy=>self.health>10.0,\n            StarvationPolicy::Normal=>self.health>1.0,\n            StarvationPolicy::Hard=>!self.is_dead(),\n        };\n        if self.hunger <= 0.0 && eligible {\n            self.starve_timer += dt;\n            if self.starve_timer >= 4.0 {\n                self.starve_timer = 0.0;\n                self.damage(1.0);\n                if policy==StarvationPolicy::Normal{self.health=self.health.max(1.0);}\n            }\n        } else {\n            self.starve_timer = 0.0;\n        }"
+          anchor=b"pub const MAX_HEALTH: f32 = 20.0;"
+          assert old.count(anchor)==old.count(a)==old.count(c)==1
+          assert new==old.replace(anchor,policy+anchor,1).replace(a,b,1).replace(c,d,1)
+          print("STARVATION_POLICY_SCOPE_OK exact_runtime_except_policy_and_App_dispatch=1")
+          PY
+      - name: Actual native setting policy and full ordinary frame death/cold/totem
+        run: |
+          set -euo pipefail
+          export TC_STARVE_ROOT="$RUNNER_TEMP/starvation-native"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_policy_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_POLICY_SETTINGS_OK "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_NATIVE_DEATH_COLD_OK "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_PARTIAL_COLD_OK "$RUNNER_TEMP/starvation-policy.log"
+          test "$(grep -c STARVATION_NATIVE_TOTEM_OK "$RUNNER_TEMP/starvation-policy.log")" = 2
+      - name: Exact Normal control and detached native parent diagnostic/reader
+        run: |
+          set -euo pipefail
+          export TC_STARVE_ROOT="$RUNNER_TEMP/starvation-native"
+          export TC_STARVE_NORMAL_WITNESS="$RUNNER_TEMP/starvation-normal-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_legacy_control_bytes -- --nocapture --test-threads=1
+          prior="$RUNNER_TEMP/starvation-policy-prior"
+          git worktree add --detach "$prior" 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          test "$(git -C "$prior" rev-parse HEAD)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_difficulty_app_observed -- --nocapture) | tee "$RUNNER_TEMP/starvation-prior-diagnostic.log"
+          grep -Fq ORDINARY_STARVATION_DIFFICULTY_DIAGNOSTIC_OK "$RUNNER_TEMP/starvation-prior-diagnostic.log"
+          export SP_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary starvation exact prior controls (append-only test only)."
+          candidate=subprocess.check_output(["git","show","HEAD:jogo/src/render/mod.rs"])
+          fixture=marker+candidate.split(marker,1)[1]
+          p=Path(os.environ["SP_PRIOR"])/"jogo/src/render/mod.rs"
+          old=subprocess.check_output(["git","-C",os.environ["SP_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p.write_bytes(old+fixture)
+          assert p.read_bytes()==old+fixture
+          PY
+          export TC_STARVE_NORMAL_WITNESS="$RUNNER_TEMP/starvation-normal-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_legacy_control_bytes -- --nocapture --test-threads=1)
+          cmp "$RUNNER_TEMP/starvation-normal-current/normal-traces.txt" "$RUNNER_TEMP/starvation-normal-prior/normal-traces.txt"
+          cmp "$RUNNER_TEMP/starvation-normal-current/normal-save.dvxl" "$RUNNER_TEMP/starvation-normal-prior/normal-save.dvxl"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_previous_reader_actual -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/starvation-reader.log"
+          grep -Fq STARVATION_PREVIOUS_READER_OK "$RUNNER_TEMP/starvation-reader.log"
+          echo STARVATION_NATIVE_LEGACY_EXACT_OK normal_trace_bytes=1 normal_save_bytes=1 prior_actual_files=2
+      - name: Existing independent eight control targets
+        run: |
+          set -euo pipefail
+          targets=(survival dot_fome_alimento dot_corrida_fome dot_cura_saturacao dot_efeitos_expiracao dot_leite dot_creeper dot_esqueleto)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/starvation-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "STARVATION_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'STARVATION_ALL_EXISTING_CONTROLS_OK targets=8'
+          else
+            prior="$RUNNER_TEMP/starvation-regression-parent"
+            git worktree add --detach "$prior" 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+            test "$(git -C "$prior" rev-parse HEAD)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/starvation-parent-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "STARVATION_CONTROL_PARENT target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/starvation-current-$target.log" || true
+            done
+            echo 'STARVATION_EXISTING_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
