@@ -102,6 +102,8 @@ pub struct SurvivalState {
     berry_tick_motion:crate::math::Vec3,
     suffocation_cooldown: f32,
     campfire_cooldown: f32,
+    // Independent transient local magma contact phase; never serialized.
+    magma_floor_cooldown: f32,
 }
 
 impl Default for SurvivalState {
@@ -145,6 +147,7 @@ impl SurvivalState {
             berry_tick_motion:crate::math::Vec3::ZERO,
             suffocation_cooldown: 0.0,
             campfire_cooldown: 0.0,
+            magma_floor_cooldown: 0.0,
         }
     }
 
@@ -661,6 +664,42 @@ impl SurvivalState {
         self.damage_reduced(1.0, registry).0
     }
 
+    /// Narrow ordinary centered dry full-block contact. The local
+    /// first eligible pulse is immediate, then one HP per .5 active
+    /// seconds at native 20 Hz; no Java tick-phase or armor claim.
+    pub(crate) fn tick_magma_floor(&mut self,world:&crate::world::World,
+        player:&crate::physics::Player,dt:f32,normal:bool)->f32{
+        if !dt.is_finite()||dt<=0.0{return 0.0;}
+        if self.is_dead(){self.magma_floor_cooldown=0.0;return 0.0;}
+        self.magma_floor_cooldown=(self.magma_floor_cooldown-dt.min(0.1)).max(0.0);
+        if self.magma_floor_cooldown>0.000001||!normal||self.mode!=GameMode::Survival
+            ||!self.health.is_finite()||self.armor.iter().any(Option::is_some)
+            ||self.absorption!=0.0||self.effects.has(EffectKind::Absorption)
+            ||self.effects.has(EffectKind::Resistance)||self.effects.has(EffectKind::FireResistance)
+            ||!player.on_ground||player.sneaking||player.seated||player.flying||player.gliding
+            ||player.on_ladder||player.on_scaffold||player.in_water||player.head_in_water||player.in_lava{
+            return 0.0;
+        }
+        // Native Player::aabb has min.y exactly pos.y. Reject the
+        // ordinary non-magma support before constructing full body bounds.
+        let p=player.pos;let top=p.y;
+        if ![p.x,p.y,p.z].iter().all(|v|v.is_finite())
+            ||!(-30_000_000.0..=30_000_000.0).contains(&p.x)||!(-30_000_000.0..=30_000_000.0).contains(&p.z)
+            ||top<1.0||top>crate::chunk::WORLD_HEIGHT as f32||top.fract()!=0.0{return 0.0;}
+        let support=crate::math::IVec3::new(p.x.floor() as i32,top as i32-1,p.z.floor() as i32);
+        if !world.is_resident(support)||world.get_block(support)!=crate::block::MAGMA
+            ||world.collision_top(support)!=Some(top){return 0.0;}
+        let b=player.aabb();
+        if ![b.min.x,b.min.y,b.min.z,b.max.x,b.max.y,b.max.z].iter().all(|v|v.is_finite())
+            ||!(b.min.x>support.x as f32&&b.min.x<b.max.x&&b.max.x<support.x as f32+1.
+            &&b.min.z>support.z as f32&&b.min.z<b.max.z&&b.max.z<support.z as f32+1.){
+            return 0.0;
+        }
+        self.magma_floor_cooldown=0.5;
+        self.damage(1.0);
+        1.0
+    }
+
     /// Elegibilidade do consumo normal no Survival. A maçã dourada
     /// e a fruta do coro preservam o uso com fome cheia.
     pub fn can_eat_selected(&self, registry: &ItemRegistry) -> bool {
@@ -811,6 +850,7 @@ impl SurvivalState {
         self.regen_timer = 0.0;
         self.starve_timer = 0.0;
         self.suffocation_cooldown = 0.0;
+        self.magma_floor_cooldown = 0.0;
         self.clear_effects();
         drops
     }
@@ -1433,3 +1473,63 @@ pub fn block_drops(
         has_entity,
     )
 }
+
+
+// BEGIN ordinary magma bounded contact controls (test only).
+#[cfg(test)]
+#[test]
+fn ordinary_magma_floor_geometry_and_owner_controls(){
+    use crate::{block::{AIR,CAMPFIRE_LIT,MAGMA,STONE},chunk::ChunkPos,item::ITEM_IRON_BOOTS,math::{IVec3,Vec3},physics::Player,world::World};
+    let mut w=World::new(197);w.generate_area(ChunkPos::new(0,0),1);
+    let support=IVec3::new(8,240,8);w.set_block_quiet(support,MAGMA);
+    let mut p=Player::new(Vec3::new(8.5,241.,8.5));p.on_ground=true;
+    let items=ItemRegistry::new();let mut s=SurvivalState::new();s.hunger=10.;
+    assert_eq!(s.tick_magma_floor(&w,&p,0.05,true),1.);assert_eq!(s.health,19.);
+    assert_eq!(s.magma_floor_cooldown,0.5);
+    for dt in [0.,-0.05,f32::NAN,f32::INFINITY]{
+        assert_eq!(s.tick_magma_floor(&w,&p,dt,true),0.);assert_eq!(s.magma_floor_cooldown,0.5);
+    }
+    // Authored second actual floor geometry, same native player owner;
+    // independent campfire cooldown still admits its own contact now.
+    w.set_block_quiet(IVec3::new(10,240,8),CAMPFIRE_LIT);
+    let camp=Player::new(Vec3::new(10.5,240.+crate::campfire::CONTACT_TOP,8.5));
+    assert_eq!(s.tick_campfire_contact(&w,camp.aabb(),0.05,&items),1.);
+    assert_eq!(s.health,18.);assert_eq!(s.magma_floor_cooldown,0.5);
+    assert_eq!(s.campfire_cooldown,0.5);
+    assert_eq!(s.tick_magma_floor(&w,&p,0.05,true),0.);assert_eq!(s.campfire_cooldown,0.5);
+    assert_eq!(s.tick_campfire_contact(&w,camp.aabb(),0.05,&items),0.);
+    assert_eq!(s.health,18.);assert_eq!(s.magma_floor_cooldown,s.campfire_cooldown);
+    let _=s.die_and_respawn();assert_eq!(s.magma_floor_cooldown,0.0);
+    let mut count=0;
+    let mut alt=World::new(197);alt.generate_area(ChunkPos::new(0,0),1);alt.set_block_quiet(support,STONE);
+    let empty=World::new(197);
+    for case in ["edge","airborne","above","unloaded","stone","nonfinite","fly","glide","seat","ladder","scaffold","water","head_water","lava","sneak","fire_resist","armor","resistance","absorption_effect","absorption_value","creative","non_normal"]{
+        let mut s=SurvivalState::new();let mut body=p;let mut normal=true;
+        let mut world=&w;
+        match case{
+            "edge"=>body.pos.x=8.25,"airborne"=>body.on_ground=false,"above"=>body.pos.y=241.25,
+            "unloaded"=>world=&empty,"stone"=>world=&alt,"nonfinite"=>body.pos.x=f32::NAN,
+            "fly"=>body.flying=true,"glide"=>body.gliding=true,"seat"=>body.seated=true,
+            "ladder"=>body.on_ladder=true,"scaffold"=>body.on_scaffold=true,"water"=>body.in_water=true,
+            "head_water"=>body.head_in_water=true,"lava"=>body.in_lava=true,"sneak"=>body.sneaking=true,
+            "fire_resist"=>s.effects.apply(EffectKind::FireResistance,0,20.),
+            "armor"=>s.armor[3]=Some(ItemStack::new(&items,ITEM_IRON_BOOTS,1)),
+            "resistance"=>s.effects.apply(EffectKind::Resistance,0,20.),
+            "absorption_effect"=>s.effects.apply(EffectKind::Absorption,0,20.),
+            "absorption_value"=>s.absorption=2.,
+            "creative"=>s.mode=GameMode::Creative,"non_normal"=>normal=false,
+            _=>unreachable!(),
+        }
+        let before=s.clone();
+        assert_eq!(s.tick_magma_floor(world,&body,0.05,normal),0.,"{case}");
+        assert_eq!(s.health,before.health);assert_eq!(s.armor,before.armor);
+        assert_eq!(s.effects,before.effects);assert_eq!(s.absorption,before.absorption);
+        assert_eq!(s.inventory,before.inventory);assert_eq!(s.magma_floor_cooldown,0.);
+        assert_eq!(s.fire_timer,0.);count+=1;
+    }
+    assert_eq!(count,22);
+    w.set_block_quiet(support,AIR);
+    let mut s=SurvivalState::new();assert_eq!(s.tick_magma_floor(&w,&p,0.05,true),0.);
+    println!("MAGMA_FLOOR_GEOMETRY_OWNER_OK exclusions=22 absent=1 invalid_time=4 independent_campfire=1 native_death_reset=1");
+}
+// END ordinary magma bounded contact controls.

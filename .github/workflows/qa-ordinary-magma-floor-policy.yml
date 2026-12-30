@@ -1,0 +1,179 @@
+name: Ordinary narrow magma floor policy
+on:
+  push:
+    branches: ['dot/qa-ordinary-magma-floor-policy']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  diagnostic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Linux native build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-magma-floor-policy
+      - name: Exact narrow policy scope
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 2898e62f29693dcca1936909a1905d66a70010aa
+          test "$(git rev-parse HEAD~2)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          python - <<'PY'
+          import subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          a="jogo/src/render/mod.rs";s="jogo/src/survival.rs"
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={a,s,".github/workflows/qa-ordinary-magma-floor-policy.yml","docs/QA-ORDINARY-MAGMA-FLOOR-POLICY.md"}
+          old=git("show","HEAD^:"+s);new=git("show","HEAD:"+s)
+          t=b"\n\n// BEGIN ordinary magma bounded contact controls (test only)."
+          assert new.count(t)==1
+          pairs=[
+              (b"    campfire_cooldown: f32,\n",b"    campfire_cooldown: f32,\n    // Independent transient local magma contact phase; never serialized.\n    magma_floor_cooldown: f32,\n"),
+              (b"            campfire_cooldown: 0.0,\n",b"            campfire_cooldown: 0.0,\n            magma_floor_cooldown: 0.0,\n"),
+              (b"    /// Elegibilidade do consumo normal no Survival.",b"    /// Narrow ordinary centered dry full-block contact. The local\n    /// first eligible pulse is immediate, then one HP per .5 active\n    /// seconds at native 20 Hz; no Java tick-phase or armor claim.\n    pub(crate) fn tick_magma_floor(&mut self,world:&crate::world::World,\n        player:&crate::physics::Player,dt:f32,normal:bool)->f32{\n        if !dt.is_finite()||dt<=0.0{return 0.0;}\n        if self.is_dead(){self.magma_floor_cooldown=0.0;return 0.0;}\n        self.magma_floor_cooldown=(self.magma_floor_cooldown-dt.min(0.1)).max(0.0);\n        if self.magma_floor_cooldown>0.000001||!normal||self.mode!=GameMode::Survival\n            ||!self.health.is_finite()||self.armor.iter().any(Option::is_some)\n            ||self.absorption!=0.0||self.effects.has(EffectKind::Absorption)\n            ||self.effects.has(EffectKind::Resistance)||self.effects.has(EffectKind::FireResistance)\n            ||!player.on_ground||player.sneaking||player.seated||player.flying||player.gliding\n            ||player.on_ladder||player.on_scaffold||player.in_water||player.head_in_water||player.in_lava{\n            return 0.0;\n        }\n        // Native Player::aabb has min.y exactly pos.y. Reject the\n        // ordinary non-magma support before constructing full body bounds.\n        let p=player.pos;let top=p.y;\n        if ![p.x,p.y,p.z].iter().all(|v|v.is_finite())\n            ||!(-30_000_000.0..=30_000_000.0).contains(&p.x)||!(-30_000_000.0..=30_000_000.0).contains(&p.z)\n            ||top<1.0||top>crate::chunk::WORLD_HEIGHT as f32||top.fract()!=0.0{return 0.0;}\n        let support=crate::math::IVec3::new(p.x.floor() as i32,top as i32-1,p.z.floor() as i32);\n        if !world.is_resident(support)||world.get_block(support)!=crate::block::MAGMA\n            ||world.collision_top(support)!=Some(top){return 0.0;}\n        let b=player.aabb();\n        if ![b.min.x,b.min.y,b.min.z,b.max.x,b.max.y,b.max.z].iter().all(|v|v.is_finite())\n            ||!(b.min.x>support.x as f32&&b.min.x<b.max.x&&b.max.x<support.x as f32+1.\n            &&b.min.z>support.z as f32&&b.min.z<b.max.z&&b.max.z<support.z as f32+1.){\n            return 0.0;\n        }\n        self.magma_floor_cooldown=0.5;\n        self.damage(1.0);\n        1.0\n    }\n\n"+b"    /// Elegibilidade do consumo normal no Survival."),
+              (b"        self.suffocation_cooldown = 0.0;\n        self.clear_effects();",b"        self.suffocation_cooldown = 0.0;\n        self.magma_floor_cooldown = 0.0;\n        self.clear_effects();"),
+          ]
+          for x,y in pairs:
+              assert old.count(x)==1
+              old=old.replace(x,y,1)
+          assert new.split(t,1)[0]==old
+          old=git("show","HEAD^:"+a);new=git("show","HEAD:"+a)
+          t0=b"\n\n// BEGIN ordinary magma floor contact diagnostic (test only)."
+          t1=b"\n\n// BEGIN ordinary magma floor native policy matrix (test only)."
+          assert old.count(t0)==1 and new.count(t1)==1
+          anchor=b"        self.survival.tick_campfire_contact(&self.world, self.player.aabb(), dt, &self.items);"
+          base=old.split(t0,1)[0]
+          assert base.count(anchor)==1
+          assert new.split(t1,1)[0]==base.replace(anchor,anchor+b"\n        self.survival.tick_magma_floor(&self.world,&self.player,dt,self.settings.difficulty==crate::shell::Difficulty::Normal);",1)
+          print("MAGMA_FLOOR_POLICY_SCOPE_OK isolated_owner=1 one_app_call=1 other_runtime_exact=1")
+          PY
+      - name: Actual native cadence, protections, movement, death and cold
+        run: |
+          set -euo pipefail
+          export TC_MAGMA_FLOOR_OLD=0
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-policy-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_geometry_and_owner_controls -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-geometry.log"
+          grep -Fq MAGMA_FLOOR_GEOMETRY_OWNER_OK "$RUNNER_TEMP/magma-floor-geometry.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_native_ -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-policy-current.log"
+          grep -Fq MAGMA_FLOOR_NATIVE_POLICY_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_UNCHANGED_OK "$RUNNER_TEMP/magma-floor-policy-current.log")" = 5
+          test "$(grep -c MAGMA_FLOOR_POLICY_COLD_OK "$RUNNER_TEMP/magma-floor-policy-current.log")" = 6
+          grep -Fq MAGMA_FLOOR_COLD_LOCAL_PHASE_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
+          grep -Fq MAGMA_FLOOR_NATIVE_TRANSITIONS_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
+          grep -Fq MAGMA_FLOOR_NATIVE_DEATH_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_TOTEM_OK "$RUNNER_TEMP/magma-floor-policy-current.log")" = 2
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_previous_reader -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-policy-current-reader.log"
+          grep -Fq MAGMA_FLOOR_POLICY_PREVIOUS_READER_OK "$RUNNER_TEMP/magma-floor-policy-current-reader.log"
+      - name: Exact original diagnostic and original native reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/magma-floor-prior"
+          git worktree add --detach "$prior" 2898e62f29693dcca1936909a1905d66a70010aa
+          test "$(git -C "$prior" rev-parse HEAD)" = 2898e62f29693dcca1936909a1905d66a70010aa
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-original"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_diagnostic_native -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-original.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_OBSERVED "$RUNNER_TEMP/magma-floor-original.log")" = 5
+          grep -Fq MAGMA_FLOOR_EXISTING_CONTACT_POSITIVE_OK "$RUNNER_TEMP/magma-floor-original.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_COLD_OK "$RUNNER_TEMP/magma-floor-original.log")" = 6
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_previous_reader -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-original-reader.log"
+          grep -Fq MAGMA_FLOOR_PREVIOUS_READER_OK "$RUNNER_TEMP/magma-floor-original-reader.log"
+      - name: Exact prior native witness, unchanged archives and corrected archive reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/magma-floor-prior"
+          test "$(git -C "$prior" rev-parse HEAD)" = 2898e62f29693dcca1936909a1905d66a70010aa
+          export TC_MAGMA_FLOOR_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary magma floor native policy matrix (test only)."
+          candidate=subprocess.check_output(["git","show","HEAD:jogo/src/render/mod.rs"])
+          assert candidate.count(marker)==1
+          reader=marker+candidate.split(marker,1)[1]
+          base=subprocess.check_output(["git","-C",os.environ["TC_MAGMA_FLOOR_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p=Path(os.environ["TC_MAGMA_FLOOR_PRIOR"])/"jogo/src/render/mod.rs"
+          p.write_bytes(base+reader)
+          assert p.read_bytes()==base+reader
+          PY
+          export TC_MAGMA_FLOOR_OLD=1
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-policy-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_native_matrix -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-policy-prior.log"
+          grep -Fq MAGMA_FLOOR_OLD_OBSERVED_OK "$RUNNER_TEMP/magma-floor-policy-prior.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_UNCHANGED_OK "$RUNNER_TEMP/magma-floor-policy-prior.log")" = 5
+          test "$(grep -c MAGMA_FLOOR_POLICY_COLD_OK "$RUNNER_TEMP/magma-floor-policy-prior.log")" = 6
+          grep -Fq MAGMA_FLOOR_COLD_LOCAL_PHASE_OK "$RUNNER_TEMP/magma-floor-policy-prior.log"
+          for name in stone-normal magma-sneak magma-resist magma-creative campfire-positive; do
+            for suffix in .dvxl -state.txt; do
+              cmp "$RUNNER_TEMP/magma-floor-policy-current/$name$suffix" "$RUNNER_TEMP/magma-floor-policy-prior/$name$suffix"
+            done
+          done
+          for name in magma-normal stone-normal magma-sneak magma-resist magma-creative campfire-positive; do
+            cmp "$RUNNER_TEMP/magma-floor-policy-current/$name-world.dvxl" "$RUNNER_TEMP/magma-floor-policy-prior/$name-world.dvxl"
+          done
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-policy-current"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_previous_reader -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-policy-prior-reader.log"
+          grep -Fq MAGMA_FLOOR_POLICY_PREVIOUS_READER_OK "$RUNNER_TEMP/magma-floor-policy-prior-reader.log"
+          echo 'MAGMA_FLOOR_POLICY_PRIOR_EXACT_OK unchanged_native_archives=5 unchanged_world_projections=6 actual_prior_reader=6'
+      - name: Independent inherited environmental controls
+        run: |
+          set -euo pipefail
+          targets=(dot_cacto_jogador dot_contato_fogueira dot_fogueira survival dot_queda_agua)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/magma-floor-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "MAGMA_FLOOR_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'MAGMA_FLOOR_EXISTING_CONTROLS_OK targets=5'
+          else
+            prior="$RUNNER_TEMP/magma-floor-prior"
+            test "$(git -C "$prior" rev-parse HEAD)" = 2898e62f29693dcca1936909a1905d66a70010aa
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/magma-floor-prior-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "MAGMA_FLOOR_CONTROL_PRIOR target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/magma-floor-current-$target.log" || true
+            done
+            echo 'MAGMA_FLOOR_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
+      - name: Retain diagnostic and control text logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: magma-floor-diagnostic-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/magma-floor-*.log
+          if-no-files-found: warn
+          retention-days: 7
