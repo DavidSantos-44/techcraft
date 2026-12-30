@@ -1,0 +1,1022 @@
+name: Ordinary survival infestation plus magma native integration QA
+on:
+  push:
+    branches: ['dot/qa-ordinary-survival-infestation-magma-integration']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_INCREMENTAL: 'false'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact direct survival parent, independent visual provenance and nine source ports
+        shell: bash
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/ordinary-survival-infestation-scope"
+          git worktree add --detach "$prior" 32d27ae261515fc42c60cc78fe0d7124ea11b103
+          test "$(git -C "$prior" rev-parse HEAD)" = 32d27ae261515fc42c60cc78fe0d7124ea11b103
+          cd "$prior"
+          python - <<'PY'
+          import pathlib,subprocess
+          main="c1a911cecaddf2100b9d3c090b7474e89445091d"
+          f8="f8e4112f55b96906ca0633e7e6b24c33149e02ac"
+          d2="d2f950f46f5763e0287a509aa852c0c28cf9aaff"
+          def git(*args):return subprocess.check_output(["git",*args])
+          assert git("rev-parse","HEAD^").decode().strip()==f8
+          assert git("merge-base",f8,d2).decode().strip()==main
+          assert git("rev-list","--count",main+".."+f8).decode().strip()=="14"
+          assert git("rev-list","--count",main+".."+d2).decode().strip()=="8"
+          for tip,ancestor in [(f8,"c5bc5ff739c89212ec6779fb4adde449a043fa45"),
+                               (f8,"b707c9256823c4999cb390089e1c88797e11a7ef"),
+                               (d2,"7dfaa730dd917df3746b0d7f3019626d2a9c47a8"),
+                               (d2,"d0aeb8cdfa2e98ec9ca3a6ca60652529227f16cb")]:
+              subprocess.check_call(["git","merge-base","--is-ancestor",ancestor,tip])
+          exact={"jogo/src/masmorra.rs","jogo/src/texpack.rs","jogo/src/block.rs","jogo/src/item.rs",
+                 "jogo/src/hud.rs","jogo/src/texpack_inventory_models.rs","jogo/tests/masmorra.rs"}
+          paths=set(git("diff","--name-only",f8,"HEAD").decode().splitlines())
+          assert paths==exact|{"jogo/src/survival.rs","jogo/src/render/mod.rs",
+            ".github/workflows/gate-ordinary-survival-infestation-integration.yml",
+            "docs/QA-ORDINARY-SURVIVAL-INFESTATION-INTEGRATION.md"},paths
+          def blob(ref,path):return git("show",ref+":"+path)
+          def check_work(path):
+              assert pathlib.Path(path).read_bytes().replace(b"\r\n",b"\n")==blob("HEAD",path)
+          for path in exact:
+              assert blob(f8,path)==blob(main,path),path
+              assert blob("HEAD",path)==blob(d2,path),path
+              check_work(path)
+          a=b"    #[cfg(feature=\"qa-masmorra\")]\n    if crate::masmorra::infestacao(block).is_some(){\n        return if held.is_some_and(|s|s.enchants.level(crate::enchant::Enchantment::SilkTouch)>0){\n            vec![ItemStack::new(registry,crate::item::ItemId(block.0),1)]\n        }else{Vec::new()};\n    }\n"
+          b=b"    #[cfg(feature=\"qa-masmorra\")]\n    if let Some(variant)=crate::masmorra::infestacao(block){\n        return if held.is_some_and(|s|s.enchants.level(crate::enchant::Enchantment::SilkTouch)>0){\n            let item=if explosion_radius.is_none()&&has_entity{\n                use crate::item::{ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,\n                    ITEM_MOSSY_STONE_BRICKS,ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS};\n                [ITEM_STONE,ITEM_COBBLESTONE,ITEM_STONE_BRICKS,ITEM_MOSSY_STONE_BRICKS,\n                    ITEM_CRACKED_STONE_BRICKS,ITEM_CHISELED_STONE_BRICKS][variant]\n            }else{crate::item::ItemId(block.0)};\n            vec![ItemStack::new(registry,item,1)]\n        }else{Vec::new()};\n    }\n"
+          path="jogo/src/survival.rs"
+          prior=blob(f8,path);original=blob(main,path);visual=blob(d2,path)
+          assert prior.count(a)==original.count(a)==1
+          production=original.replace(a,b)
+          assert visual.startswith(production)
+          test_suffix=visual[len(production):]
+          assert test_suffix.count(b"fn infested_silk_touch_native_registry_diagnostic(")==1
+          assert b"fn infested_silk_touch_native_registry_diagnostic(" not in prior
+          assert blob("HEAD",path)==prior.replace(a,b)+test_suffix
+          check_work(path)
+          path="jogo/src/render/mod.rs"
+          prior=blob(f8,path);original=blob(main,path);visual=blob(d2,path)
+          assert visual.startswith(original)
+          suffix=visual[len(original):]
+          for name in (b"fn infested_silk_touch_native_app_diagnostic(",
+                       b"fn silverfish_native_hide_material_diagnostic(",
+                       b"fn infested_variant3_native_visual_projection_diagnostic("):
+              assert suffix.count(name)==1 and name not in prior
+          assert blob("HEAD",path)==prior+suffix
+          check_work(path)
+          for path in ["jogo/Cargo.toml","jogo/Cargo.lock","jogo/src/mobs.rs","jogo/src/render/cod_ui.rs",
+                       "jogo/src/render/horses_ui.rs","jogo/src/save.rs","jogo/src/physics.rs",
+                       "jogo/src/texture.rs","jogo/src/viewmodel.rs","jogo/src/meshing.rs","jogo/src/render/masmorra.rs"]:
+              assert blob("HEAD",path)==blob(f8,path),path
+          print("ORDINARY_INFESTATION_INTEGRATION_SOURCE_OK direct_f8=1 common_main=1 exact_d2=1 paths=11 exact_blob_ports=7 unique_silk_branch=1 disjoint_render_tests=3 f8_native_unchanged=1")
+          PY
+      - name: Exact validated magma source scope
+        working-directory: .
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/ordinary-magma-source-scope"
+          git worktree add --detach "$prior" 9ced931ece1d74a69fb8830c974bbb1825e06f8c
+          test "$(git -C "$prior" rev-parse HEAD)" = 9ced931ece1d74a69fb8830c974bbb1825e06f8c
+          cd "$prior"
+          test "$(git rev-parse HEAD^)" = 778f319bd6ccd9fe5afd4cd363bc94cf9600e332
+          test "$(git rev-parse HEAD~2)" = 2898e62f29693dcca1936909a1905d66a70010aa
+          test "$(git rev-parse HEAD~3)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          python - <<'PY'
+          import subprocess
+          def git(*args): return subprocess.check_output(["git",*args])
+          a="jogo/src/render/mod.rs";s="jogo/src/survival.rs"
+          scope={a,".github/workflows/qa-ordinary-magma-floor-policy.yml","docs/QA-ORDINARY-MAGMA-FLOOR-POLICY.md"}
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())==scope
+          assert set(git("diff","--name-only","HEAD~2","HEAD").decode().splitlines())==scope|{s}
+          assert git("show","HEAD^:"+s)==git("show","HEAD:"+s)
+          prior=git("show","HEAD^:"+a);current=git("show","HEAD:"+a)
+          before=b"    #[test]\n    fn ordinary_magma_floor_policy_native_terminal(){\n        use crate::item::ITEM_TOTEM;\n        let mut a=fixture(MAGMA,GameMode::Survival,false,false);a.survival.health=1.;\n        a.update(DT);assert_eq!(a.screen,ShellScreen::Death);\n        assert_eq!(a.survival.inventory.count_item(ITEM_STONE),0);\n        assert_eq!(a.survival.inventory.count_item(ITEM_TORCH),0);\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);\n        let dropped=a.drops.clone();a.update(DT);assert_eq!(a.screen,ShellScreen::Death);assert_eq!(a.drops,dropped);\n        println!(\"MAGMA_FLOOR_NATIVE_DEATH_OK actual_app=1 stock_drop_once=1 no_replay=1\");"
+          after=b"    fn fatal_rows_with_motion(floor:BlockId,witness:&str){\n        let mut a=fixture(floor,GameMode::Survival,false,false);a.survival.health=1.;\n        let death_pos=a.player.pos;\n        // This is the same native guarded update used by RedrawRequested.\n        assert!(a.update_world_if_playing(DT));assert_eq!(a.screen,ShellScreen::Death);\n        assert_eq!(a.survival.inventory.count_item(ITEM_STONE),0);\n        assert_eq!(a.survival.inventory.count_item(ITEM_TORCH),0);\n        assert_eq!(a.drops.len(),2);\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);\n        assert_eq!(a.orbs.len(),0);\n        let dropped=a.drops.clone();let stock=a.survival.inventory.clone();let paused=a.survival.clone();\n        for d in &dropped{\n            assert_eq!(d.pos,death_pos+Vec3::new(0.,0.5,0.));\n            assert_eq!(d.vel,Vec3::new(0.,2.,0.));assert_eq!(d.age,0.);assert_eq!(d.pickup_delay,1.);\n        }\n        // The real shell gate freezes Death. Calling update directly\n        // below is a separate lower-level native motion observation,\n        // deliberately not a claim that a Death redraw runs physics.\n        assert!(!a.update_world_if_playing(DT));assert_eq!(a.screen,ShellScreen::Death);\n        assert_eq!(a.drops,dropped);assert_eq!(a.survival,paused);\n        a.update(DT);assert_eq!(a.screen,ShellScreen::Death);\n        assert_eq!(a.survival.inventory,stock);assert_eq!(a.drops.len(),dropped.len());assert_eq!(a.orbs.len(),0);\n        let mut projection=String::new();\n        for (before,after) in dropped.iter().zip(a.drops.iter()){\n            let mut expected=*before;\n            expected.vel.y=(before.vel.y-18.0*DT).max(-30.0);\n            expected.pos=before.pos+Vec3::new(0.,expected.vel.y,0.)*DT;\n            expected.age=before.age+DT;expected.pickup_delay=(before.pickup_delay-DT).max(0.0);\n            assert_eq!(*after,expected);\n            let delta=after.pos-before.pos;\n            projection.push_str(&format!(\"{:?} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x}\\n\",\n                after.stack,delta.x.to_bits(),delta.y.to_bits(),delta.z.to_bits(),\n                after.vel.x.to_bits(),after.vel.y.to_bits(),after.vel.z.to_bits(),\n                after.age.to_bits(),after.pickup_delay.to_bits()));\n        }\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);\n        assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_TORCH).map(|d|u32::from(d.stack.count)).sum::<u32>(),2);\n        let root=PathBuf::from(std::env::var_os(\"TC_MAGMA_DEATH_WITNESS\").expect(\"explicit disposable witness directory\"));\n        assert!(root.is_absolute()&&root.is_dir());\n        fs::write(root.join(format!(\"{witness}-death-motion.txt\")),projection.as_bytes()).unwrap();\n        println!(\"MAGMA_FLOOR_DEATH_MOTION_OK case={witness} actual_shell_frozen=1 explicit_lower_level_step=1 native_rows=2 exact_trajectory_age_delay=1 stock_conserved=5 no_duplicate=1\");\n    }\n    #[test]\n    fn ordinary_magma_floor_policy_native_legacy_death_rows(){\n        // Existing independent fatal contact, supported at the exact\n        // older diagnostic source as well as this candidate.\n        fatal_rows_with_motion(CAMPFIRE_LIT,\"campfire\");\n    }\n    #[test]\n    fn ordinary_magma_floor_policy_native_terminal(){\n        use crate::item::ITEM_TOTEM;\n        fatal_rows_with_motion(MAGMA,\"magma\");\n        println!(\"MAGMA_FLOOR_NATIVE_DEATH_OK actual_app=1 stock_drop_once=1 actual_shell_frozen=1 exact_native_motion=1 no_replay=1\");"
+          assert prior.count(before)==1 and current.count(after)==1 and current==prior.replace(before,after,1)
+          old=git("show","HEAD~2:"+s);new=git("show","HEAD:"+s)
+          t=b"\n\n// BEGIN ordinary magma bounded contact controls (test only)."
+          assert new.count(t)==1
+          pairs=[
+              (b"    campfire_cooldown: f32,\n",b"    campfire_cooldown: f32,\n    // Independent transient local magma contact phase; never serialized.\n    magma_floor_cooldown: f32,\n"),
+              (b"            campfire_cooldown: 0.0,\n",b"            campfire_cooldown: 0.0,\n            magma_floor_cooldown: 0.0,\n"),
+              (b"    /// Elegibilidade do consumo normal no Survival.",b"    /// Narrow ordinary centered dry full-block contact. The local\n    /// first eligible pulse is immediate, then one HP per .5 active\n    /// seconds at native 20 Hz; no Java tick-phase or armor claim.\n    pub(crate) fn tick_magma_floor(&mut self,world:&crate::world::World,\n        player:&crate::physics::Player,dt:f32,normal:bool)->f32{\n        if !dt.is_finite()||dt<=0.0{return 0.0;}\n        if self.is_dead(){self.magma_floor_cooldown=0.0;return 0.0;}\n        self.magma_floor_cooldown=(self.magma_floor_cooldown-dt.min(0.1)).max(0.0);\n        if self.magma_floor_cooldown>0.000001||!normal||self.mode!=GameMode::Survival\n            ||!self.health.is_finite()||self.armor.iter().any(Option::is_some)\n            ||self.absorption!=0.0||self.effects.has(EffectKind::Absorption)\n            ||self.effects.has(EffectKind::Resistance)||self.effects.has(EffectKind::FireResistance)\n            ||!player.on_ground||player.sneaking||player.seated||player.flying||player.gliding\n            ||player.on_ladder||player.on_scaffold||player.in_water||player.head_in_water||player.in_lava{\n            return 0.0;\n        }\n        // Native Player::aabb has min.y exactly pos.y. Reject the\n        // ordinary non-magma support before constructing full body bounds.\n        let p=player.pos;let top=p.y;\n        if ![p.x,p.y,p.z].iter().all(|v|v.is_finite())\n            ||!(-30_000_000.0..=30_000_000.0).contains(&p.x)||!(-30_000_000.0..=30_000_000.0).contains(&p.z)\n            ||top<1.0||top>crate::chunk::WORLD_HEIGHT as f32||top.fract()!=0.0{return 0.0;}\n        let support=crate::math::IVec3::new(p.x.floor() as i32,top as i32-1,p.z.floor() as i32);\n        if !world.is_resident(support)||world.get_block(support)!=crate::block::MAGMA\n            ||world.collision_top(support)!=Some(top){return 0.0;}\n        let b=player.aabb();\n        if ![b.min.x,b.min.y,b.min.z,b.max.x,b.max.y,b.max.z].iter().all(|v|v.is_finite())\n            ||!(b.min.x>support.x as f32&&b.min.x<b.max.x&&b.max.x<support.x as f32+1.\n            &&b.min.z>support.z as f32&&b.min.z<b.max.z&&b.max.z<support.z as f32+1.){\n            return 0.0;\n        }\n        self.magma_floor_cooldown=0.5;\n        self.damage(1.0);\n        1.0\n    }\n\n"+b"    /// Elegibilidade do consumo normal no Survival."),
+              (b"        self.suffocation_cooldown = 0.0;\n        self.clear_effects();",b"        self.suffocation_cooldown = 0.0;\n        self.magma_floor_cooldown = 0.0;\n        self.clear_effects();"),
+          ]
+          for x,y in pairs:
+              assert old.count(x)==1
+              old=old.replace(x,y,1)
+          assert new.split(t,1)[0]==old
+          old=git("show","HEAD~2:"+a);new=git("show","HEAD:"+a)
+          t0=b"\n\n// BEGIN ordinary magma floor contact diagnostic (test only)."
+          t1=b"\n\n// BEGIN ordinary magma floor native policy matrix (test only)."
+          assert old.count(t0)==1 and new.count(t1)==1
+          anchor=b"        self.survival.tick_campfire_contact(&self.world, self.player.aabb(), dt, &self.items);"
+          base=old.split(t0,1)[0]
+          assert base.count(anchor)==1
+          assert new.split(t1,1)[0]==base.replace(anchor,anchor+b"\n        self.survival.tick_magma_floor(&self.world,&self.player,dt,self.settings.difficulty==crate::shell::Difficulty::Normal);",1)
+          print("MAGMA_FLOOR_POLICY_SCOPE_OK isolated_owner=1 one_app_call=1 other_runtime_exact=1 r2_death_test_only=1")
+          PY
+      - name: Exact native magma-only port over verified integration parent
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import pathlib,subprocess
+          def git(*args):return subprocess.check_output(["git",*args])
+          def blob(ref,path):return git("show",ref+":"+path)
+          p="32d27ae261515fc42c60cc78fe0d7124ea11b103"
+          source="9ced931ece1d74a69fb8830c974bbb1825e06f8c"
+          diagnostic="2898e62f29693dcca1936909a1905d66a70010aa"
+          main="c1a911cecaddf2100b9d3c090b7474e89445091d"
+          f8="f8e4112f55b96906ca0633e7e6b24c33149e02ac"
+          a="jogo/src/render/mod.rs";s="jogo/src/survival.rs"
+          assert git("rev-parse","HEAD^").decode().strip()==p
+          assert git("rev-parse",p+"^").decode().strip()==f8
+          assert git("merge-base",p,source).decode().strip()==main
+          assert git("rev-parse",source+"~2").decode().strip()==diagnostic
+          assert set(git("diff","--name-only",p,"HEAD").decode().splitlines())=={a,s,".github/workflows/gate-ordinary-survival-infestation-magma-integration.yml","docs/QA-ORDINARY-SURVIVAL-INFESTATION-MAGMA-INTEGRATION.md"}
+          ms=blob(source,s);bs=blob(diagnostic,s);ts=blob(p,s)
+          start=b"    /// Narrow ordinary centered dry full-block contact."
+          end=b"    /// Elegibilidade do consumo normal no Survival."
+          assert ms.count(start)==1 and ms.count(end)==1
+          method=start+ms.split(start,1)[1].split(end,1)[0]
+          marker=b"\n\n// BEGIN ordinary magma bounded contact controls (test only)."
+          assert ms.count(marker)==1 and marker not in ts
+          suffix=marker+ms.split(marker,1)[1]
+          pairs=[
+            (b"    campfire_cooldown: f32,\n",b"    campfire_cooldown: f32,\n    // Independent transient local magma contact phase; never serialized.\n    magma_floor_cooldown: f32,\n"),
+            (b"            campfire_cooldown: 0.0,\n",b"            campfire_cooldown: 0.0,\n            magma_floor_cooldown: 0.0,\n"),
+            (end,method+end),
+            (b"        self.suffocation_cooldown = 0.0;\n        self.clear_effects();",b"        self.suffocation_cooldown = 0.0;\n        self.magma_floor_cooldown = 0.0;\n        self.clear_effects();")
+          ]
+          def port(data):
+              for old,new in pairs:
+                  assert data.count(old)==1
+                  data=data.replace(old,new,1)
+              return data+suffix
+          assert port(bs)==ms
+          assert port(ts)==blob("HEAD",s)
+          mr=blob(source,a);br=blob(diagnostic,a);tr=blob(p,a)
+          m0=b"\n\n// BEGIN ordinary magma floor contact diagnostic (test only)."
+          m1=b"\n\n// BEGIN ordinary magma floor native policy matrix (test only)."
+          assert br.count(m0)==1 and mr.count(m1)==1 and m1 not in tr
+          rsuffix=m1+mr.split(m1,1)[1]
+          app=b"        self.survival.tick_campfire_contact(&self.world, self.player.aabb(), dt, &self.items);"
+          call=b"\n        self.survival.tick_magma_floor(&self.world,&self.player,dt,self.settings.difficulty==crate::shell::Difficulty::Normal);"
+          def rport(data):
+              assert data.count(app)==1
+              return data.replace(app,app+call,1)+rsuffix
+          assert rport(br.split(m0,1)[0])==mr
+          assert rport(tr)==blob("HEAD",a)
+          for path in (a,s):
+              assert pathlib.Path(path).read_bytes().replace(b"\r\n",b"\n")==blob("HEAD",path)
+          for path in ("jogo/src/save.rs","jogo/src/physics.rs","jogo/src/chunk.rs","jogo/src/drops.rs","jogo/src/render/shell_ui.rs"):
+              assert blob(p,path)==blob(source,path)==blob("HEAD",path),path
+          print("ORDINARY_MAGMA_INTEGRATION_SOURCE_OK direct32d=1 common_main=1 exact9ced=1 runtime_anchors=5 disjoint_test_suffixes=2 saved_format_unchanged=1 prior_gates_exact=1")
+          PY
+  survival:
+    needs: scope
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.101.0'
+      - name: Linux compile dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-survival-infestation-survival
+      - name: Actual held zero damage and positive native melee controls
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_zero_melee_exhaustion_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zero-melee-corrected.log"
+          test "$(grep -c ZERO_MELEE_EXHAUSTION_REFUSED_OK "$RUNNER_TEMP/zero-melee-corrected.log")" = 2
+          test "$(grep -c ZERO_MELEE_POSITIVE_CONTROL_OK "$RUNNER_TEMP/zero-melee-corrected.log")" = 4
+          test "$(grep -c ZERO_MELEE_COOLDOWN_CONTROL_OK "$RUNNER_TEMP/zero-melee-corrected.log")" = 6
+          test "$(grep -c ZERO_MELEE_RAY_REJECTION_OK "$RUNNER_TEMP/zero-melee-corrected.log")" = 2
+          grep -Fq ZERO_MELEE_CREATIVE_CONTROL_OK "$RUNNER_TEMP/zero-melee-corrected.log"
+          export TC_ZERO_MELEE_OLD=0
+          export TC_ZERO_MELEE_PROJECTION="$RUNNER_TEMP/zero-melee-projection-current"
+          export TC_ZERO_MELEE_SAVE_ROOT="$RUNNER_TEMP/zero-melee-save-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib zero_melee_correction_native_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zero-melee-native-current.log"
+          test "$(grep -c ZERO_MELEE_NATIVE_REFUSED_OK "$RUNNER_TEMP/zero-melee-native-current.log")" = 2
+          test "$(grep -c ZERO_MELEE_NATIVE_UNCHANGED_OK "$RUNNER_TEMP/zero-melee-native-current.log")" = 16
+          test "$(grep -c ZERO_MELEE_ACTUAL_COLD_OK "$RUNNER_TEMP/zero-melee-native-current.log")" = 2
+          cargo test --locked --no-default-features --features "$FEATURES" --lib zero_melee_correction_previous_reader -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zero-melee-current-reader.log"
+          grep -Fq ZERO_MELEE_PREVIOUS_READER_OK "$RUNNER_TEMP/zero-melee-current-reader.log"
+      - name: Exact detached original zero diagnostic and new native witness and reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/zero-melee-original-diagnostic"
+          git worktree add --detach "$prior" 06633448a976c4db232146bb746e92664276fd63
+          test "$(git -C "$prior" rev-parse HEAD)" = 06633448a976c4db232146bb746e92664276fd63
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_zero_melee_exhaustion_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-original.log"
+          test "$(grep -c ZERO_MELEE_EXHAUSTION_OBSERVED "$RUNNER_TEMP/zero-melee-original.log")" = 2
+          test "$(grep -c ZERO_MELEE_POSITIVE_CONTROL_OK "$RUNNER_TEMP/zero-melee-original.log")" = 4
+          test "$(grep -c ZERO_MELEE_COOLDOWN_CONTROL_OK "$RUNNER_TEMP/zero-melee-original.log")" = 6
+          test "$(grep -c ZERO_MELEE_RAY_REJECTION_OK "$RUNNER_TEMP/zero-melee-original.log")" = 2
+          grep -Fq ZERO_MELEE_CREATIVE_CONTROL_OK "$RUNNER_TEMP/zero-melee-original.log"
+          export TC_ZERO_MELEE_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary zero melee native correction matrix (test only)."
+          candidate=subprocess.check_output(["git","show","f8e4112f55b96906ca0633e7e6b24c33149e02ac:jogo/src/render/mod.rs"])
+          assert candidate.count(marker)==1
+          tests=marker+candidate.split(marker,1)[1]
+          assert tests.count(b"// BEGIN ordinary zero melee previous native reader (test only).")==1
+          base=subprocess.check_output(["git","-C",os.environ["TC_ZERO_MELEE_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p=Path(os.environ["TC_ZERO_MELEE_PRIOR"])/"jogo/src/render/mod.rs"
+          p.write_bytes(base+tests)
+          assert p.read_bytes()==base+tests
+          PY
+          export TC_ZERO_MELEE_OLD=1
+          export TC_ZERO_MELEE_PROJECTION="$RUNNER_TEMP/zero-melee-projection-prior"
+          export TC_ZERO_MELEE_SAVE_ROOT="$RUNNER_TEMP/zero-melee-save-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib zero_melee_correction_native_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-native-prior.log"
+          test "$(grep -c ZERO_MELEE_NATIVE_OLD_WITNESS_OK "$RUNNER_TEMP/zero-melee-native-prior.log")" = 2
+          test "$(grep -c ZERO_MELEE_NATIVE_UNCHANGED_OK "$RUNNER_TEMP/zero-melee-native-prior.log")" = 16
+          test "$(grep -c ZERO_MELEE_ACTUAL_COLD_OK "$RUNNER_TEMP/zero-melee-native-prior.log")" = 2
+          cmp "$RUNNER_TEMP/zero-melee-projection-current/native-projection.txt" "$RUNNER_TEMP/zero-melee-projection-prior/native-projection.txt"
+          for name in zero positive; do
+            cmp "$RUNNER_TEMP/zero-melee-save-current/$name-world.dvxl" "$RUNNER_TEMP/zero-melee-save-prior/$name-world.dvxl"
+          done
+          export TC_ZERO_MELEE_SAVE_ROOT="$RUNNER_TEMP/zero-melee-save-current"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib zero_melee_correction_previous_reader -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-prior-reader.log"
+          grep -Fq ZERO_MELEE_PREVIOUS_READER_OK "$RUNNER_TEMP/zero-melee-prior-reader.log"
+          echo ZERO_MELEE_PRIOR_EXACT_OK projection=16 native_world_bytes=2 exact_old_reader_files=2
+      - name: Actual submerged movement rate and bounded exclusions
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_swim_exhaustion_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/still-swim-current.log"
+          test "$(grep -c SWIM_STILL_EXHAUSTION_RATE_OK "$RUNNER_TEMP/still-swim-current.log")" = 2
+          test "$(grep -c SWIM_STILL_EXHAUSTION_THRESHOLD_OK "$RUNNER_TEMP/still-swim-current.log")" = 4
+          test "$(grep -c SWIM_STILL_POSITIVE_THRESHOLD_OK "$RUNNER_TEMP/still-swim-current.log")" = 2
+          grep -Fq SWIM_EXHAUSTION_IDLE_CONTROL_OK "$RUNNER_TEMP/still-swim-current.log"
+          grep -Fq SWIM_EXHAUSTION_CREATIVE_CONTROL_OK "$RUNNER_TEMP/still-swim-current.log"
+          export TC_STILL_SWIM_OLD=0
+          export TC_STILL_SWIM_WITNESS="$RUNNER_TEMP/still-swim-native-current"
+          export TC_STILL_SWIM_SAVE_ROOT="$RUNNER_TEMP/still-swim-save-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_policy_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/still-swim-native-current.log"
+          test "$(grep -c STILL_SWIM_NATIVE_CASE_OK "$RUNNER_TEMP/still-swim-native-current.log")" = 8
+          test "$(grep -c STILL_SWIM_NATIVE_COLD_OK "$RUNNER_TEMP/still-swim-native-current.log")" = 2
+          grep -Fq STILL_SWIM_NATIVE_PROJECTION_OK "$RUNNER_TEMP/still-swim-native-current.log"
+          grep -Fq STILL_SWIM_SEGMENT_REFUSALS_OK "$RUNNER_TEMP/still-swim-native-current.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_previous_reader_actual -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/still-swim-current-reader.log"
+          grep -Fq STILL_SWIM_PREVIOUS_READER_OK "$RUNNER_TEMP/still-swim-current-reader.log"
+      - name: Detached exact current still-swim positive and native projections
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/zero-melee-current-parent"
+          git worktree add --detach "$prior" c5bc5ff739c89212ec6779fb4adde449a043fa45
+          test "$(git -C "$prior" rev-parse HEAD)" = c5bc5ff739c89212ec6779fb4adde449a043fa45
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_swim_exhaustion_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-parent-swim.log"
+          test "$(grep -c SWIM_STILL_EXHAUSTION_RATE_OK "$RUNNER_TEMP/zero-melee-parent-swim.log")" = 2
+          test "$(grep -c SWIM_STILL_EXHAUSTION_THRESHOLD_OK "$RUNNER_TEMP/zero-melee-parent-swim.log")" = 4
+          test "$(grep -c SWIM_STILL_POSITIVE_THRESHOLD_OK "$RUNNER_TEMP/zero-melee-parent-swim.log")" = 2
+          grep -Fq SWIM_EXHAUSTION_IDLE_CONTROL_OK "$RUNNER_TEMP/zero-melee-parent-swim.log"
+          grep -Fq SWIM_EXHAUSTION_CREATIVE_CONTROL_OK "$RUNNER_TEMP/zero-melee-parent-swim.log"
+          export TC_STILL_SWIM_OLD=0
+          export TC_STILL_SWIM_WITNESS="$RUNNER_TEMP/zero-melee-parent-native-swim"
+          export TC_STILL_SWIM_SAVE_ROOT="$RUNNER_TEMP/zero-melee-parent-save-swim"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_policy_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-parent-native.log"
+          test "$(grep -c STILL_SWIM_NATIVE_CASE_OK "$RUNNER_TEMP/zero-melee-parent-native.log")" = 8
+          test "$(grep -c STILL_SWIM_NATIVE_COLD_OK "$RUNNER_TEMP/zero-melee-parent-native.log")" = 2
+          grep -Fq STILL_SWIM_NATIVE_PROJECTION_OK "$RUNNER_TEMP/zero-melee-parent-native.log"
+          grep -Fq STILL_SWIM_SEGMENT_REFUSALS_OK "$RUNNER_TEMP/zero-melee-parent-native.log"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_previous_reader_actual -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zero-melee-parent-reader.log"
+          grep -Fq STILL_SWIM_PREVIOUS_READER_OK "$RUNNER_TEMP/zero-melee-parent-reader.log"
+          cmp "$RUNNER_TEMP/still-swim-native-current/native-projection.txt" "$RUNNER_TEMP/zero-melee-parent-native-swim/native-projection.txt"
+          for name in zero positive; do
+            cmp "$RUNNER_TEMP/still-swim-save-current/$name-world.dvxl" "$RUNNER_TEMP/zero-melee-parent-save-swim/$name-world.dvxl"
+            cmp "$RUNNER_TEMP/still-swim-save-current/$name-food.txt" "$RUNNER_TEMP/zero-melee-parent-save-swim/$name-food.txt"
+          done
+          echo ZERO_MELEE_PARENT_SWIM_EXACT_OK native_projection=1 native_world_bytes=2 food_position_bytes=2
+      - name: Exact detached old swim diagnostic and native projections/reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/still-swim-prior"
+          git worktree add --detach "$prior" f1e511df848e355ee13cb4924a7efbda008a9678
+          test "$(git -C "$prior" rev-parse HEAD)" = f1e511df848e355ee13cb4924a7efbda008a9678
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_swim_exhaustion_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/still-swim-old-diagnostic.log"
+          test "$(grep -c SWIM_EXHAUSTION_RATE_OBSERVED "$RUNNER_TEMP/still-swim-old-diagnostic.log")" = 2
+          test "$(grep -c SWIM_EXHAUSTION_THRESHOLD_OBSERVED "$RUNNER_TEMP/still-swim-old-diagnostic.log")" = 4
+          grep -Fq SWIM_EXHAUSTION_IDLE_CONTROL_OK "$RUNNER_TEMP/still-swim-old-diagnostic.log"
+          grep -Fq SWIM_EXHAUSTION_CREATIVE_CONTROL_OK "$RUNNER_TEMP/still-swim-old-diagnostic.log"
+          export TC_STILL_SWIM_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          candidate=subprocess.check_output(["git","show","f8e4112f55b96906ca0633e7e6b24c33149e02ac:jogo/src/render/mod.rs"])
+          def fixture(start,end):
+              assert candidate.count(start)==candidate.count(end)==1
+              i=candidate.index(start);j=candidate.index(end,i)+len(end)
+              return candidate[i:j]+b"\n"
+          matrix=fixture(b"\n\n// BEGIN still-source swim native comparison matrix (test only).",b"// END still-source swim native comparison matrix.")
+          reader=fixture(b"\n\n// BEGIN still-source swim previous native reader (test only).",b"// END still-source swim previous native reader.")
+          base=subprocess.check_output(["git","-C",os.environ["TC_STILL_SWIM_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p=Path(os.environ["TC_STILL_SWIM_PRIOR"])/"jogo/src/render/mod.rs"
+          p.write_bytes(base+matrix+reader)
+          assert p.read_bytes()==base+matrix+reader
+          PY
+          export TC_STILL_SWIM_OLD=1
+          export TC_STILL_SWIM_WITNESS="$RUNNER_TEMP/still-swim-native-prior"
+          export TC_STILL_SWIM_SAVE_ROOT="$RUNNER_TEMP/still-swim-save-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_policy_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/still-swim-native-prior.log"
+          test "$(grep -c STILL_SWIM_NATIVE_CASE_OK "$RUNNER_TEMP/still-swim-native-prior.log")" = 8
+          test "$(grep -c STILL_SWIM_NATIVE_COLD_OK "$RUNNER_TEMP/still-swim-native-prior.log")" = 2
+          grep -Fq STILL_SWIM_NATIVE_PROJECTION_OK "$RUNNER_TEMP/still-swim-native-prior.log"
+          cmp "$RUNNER_TEMP/still-swim-native-current/native-projection.txt" "$RUNNER_TEMP/still-swim-native-prior/native-projection.txt"
+          for name in zero positive; do
+            cmp "$RUNNER_TEMP/still-swim-save-current/$name-world.dvxl" "$RUNNER_TEMP/still-swim-save-prior/$name-world.dvxl"
+          done
+          export TC_STILL_SWIM_SAVE_ROOT="$RUNNER_TEMP/still-swim-save-current"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib still_swim_previous_reader_actual -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/still-swim-prior-reader.log"
+          grep -Fq STILL_SWIM_PREVIOUS_READER_OK "$RUNNER_TEMP/still-swim-prior-reader.log"
+          echo STILL_SWIM_PRIOR_EXACT_OK native_projection=1 native_world_bytes=2 old_reader_actual_files=2
+      - name: Actual native singleton, owner and rejection matrix
+        run: |
+          set -euo pipefail
+          export TC_ZOMBIE_WITNESS_OLD=0
+          export TC_ZOMBIE_WITNESS_ROOT="$RUNNER_TEMP/zombie-current"
+          export TC_ZOMBIE_SAVE_ROOT="$RUNNER_TEMP/zombie-save-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_incoming_melee_exhaustion_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zombie-diagnostic-current.log"
+          test "$(grep -c ZOMBIE_MELEE_EXHAUSTION_ACCEPTED_OK "$RUNNER_TEMP/zombie-diagnostic-current.log")" = 2
+          test "$(grep -c INCOMING_MELEE_EXHAUSTION_NO_CONTACT_OK "$RUNNER_TEMP/zombie-diagnostic-current.log")" = 2
+          grep -Fq INCOMING_MELEE_EXHAUSTION_CREATIVE_OK "$RUNNER_TEMP/zombie-diagnostic-current.log"
+          grep -Fq INCOMING_MELEE_EXHAUSTION_SHIELD_OK "$RUNNER_TEMP/zombie-diagnostic-current.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib zombie_melee_owner_controls_private_refusals -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zombie-private-owner.log"
+          grep -Fq ZOMBIE_MELEE_PRIVATE_OWNER_OK "$RUNNER_TEMP/zombie-private-owner.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib zombie_melee_policy_native_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zombie-native-current.log"
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_ACCEPTED_OK "$RUNNER_TEMP/zombie-native-current.log")" = 5
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_UNCHANGED_OK "$RUNNER_TEMP/zombie-native-current.log")" = 13
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_COLD_OK "$RUNNER_TEMP/zombie-native-current.log")" = 2
+          grep -Fq ZOMBIE_MELEE_NATIVE_RECEIPT_REFUSALS_OK "$RUNNER_TEMP/zombie-native-current.log"
+          grep -Fq ZOMBIE_MELEE_NATIVE_PROJECTION_OK "$RUNNER_TEMP/zombie-native-current.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib zombie_melee_previous_reader_actual -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/zombie-current-reader.log"
+          grep -Fq ZOMBIE_MELEE_PREVIOUS_READER_OK "$RUNNER_TEMP/zombie-current-reader.log"
+      - name: Exact detached diagnostic and native prior matrix/reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/zombie-melee-prior"
+          git worktree add --detach "$prior" a24d6ae46f7200bf926bfd58dd21ad4fe35f28fa
+          test "$(git -C "$prior" rev-parse HEAD)" = a24d6ae46f7200bf926bfd58dd21ad4fe35f28fa
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_incoming_melee_exhaustion_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zombie-diagnostic-prior.log"
+          test "$(grep -c INCOMING_MELEE_EXHAUSTION_ACCEPTED_OBSERVED "$RUNNER_TEMP/zombie-diagnostic-prior.log")" = 2
+          test "$(grep -c INCOMING_MELEE_EXHAUSTION_NO_CONTACT_OK "$RUNNER_TEMP/zombie-diagnostic-prior.log")" = 2
+          grep -Fq INCOMING_MELEE_EXHAUSTION_CREATIVE_OK "$RUNNER_TEMP/zombie-diagnostic-prior.log"
+          grep -Fq INCOMING_MELEE_EXHAUSTION_SHIELD_OK "$RUNNER_TEMP/zombie-diagnostic-prior.log"
+          export TC_ZOMBIE_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          candidate=subprocess.check_output(["git","show","f8e4112f55b96906ca0633e7e6b24c33149e02ac:jogo/src/render/mod.rs"])
+          def fixture(start,end):
+              assert candidate.count(start)==candidate.count(end)==1
+              i=candidate.index(start);j=candidate.index(end,i)+len(end)
+              return candidate[i:j]+b"\n"
+          matrix=fixture(b"\n\n// BEGIN singleton Zombie melee native matrix (test only).",b"// END singleton Zombie melee native matrix.")
+          reader=fixture(b"\n\n// BEGIN singleton Zombie melee previous native reader (test only).",b"// END singleton Zombie melee previous native reader.")
+          base=subprocess.check_output(["git","-C",os.environ["TC_ZOMBIE_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p=Path(os.environ["TC_ZOMBIE_PRIOR"])/"jogo/src/render/mod.rs"
+          p.write_bytes(base+matrix+reader)
+          assert p.read_bytes()==base+matrix+reader
+          PY
+          export TC_ZOMBIE_WITNESS_OLD=1
+          export TC_ZOMBIE_WITNESS_ROOT="$RUNNER_TEMP/zombie-prior"
+          export TC_ZOMBIE_SAVE_ROOT="$RUNNER_TEMP/zombie-save-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib zombie_melee_policy_native_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zombie-native-prior.log"
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_ACCEPTED_OK "$RUNNER_TEMP/zombie-native-prior.log")" = 5
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_UNCHANGED_OK "$RUNNER_TEMP/zombie-native-prior.log")" = 13
+          test "$(grep -c ZOMBIE_MELEE_ACTUAL_COLD_OK "$RUNNER_TEMP/zombie-native-prior.log")" = 2
+          grep -Fq ZOMBIE_MELEE_NATIVE_PROJECTION_OK "$RUNNER_TEMP/zombie-native-prior.log"
+          cmp "$RUNNER_TEMP/zombie-current/native-projection.txt" "$RUNNER_TEMP/zombie-prior/native-projection.txt"
+          for name in zero positive; do
+            cmp "$RUNNER_TEMP/zombie-save-current/$name-world.dvxl" "$RUNNER_TEMP/zombie-save-prior/$name-world.dvxl"
+          done
+          export TC_ZOMBIE_SAVE_ROOT="$RUNNER_TEMP/zombie-save-current"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib zombie_melee_previous_reader_actual -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/zombie-prior-reader.log"
+          grep -Fq ZOMBIE_MELEE_PREVIOUS_READER_OK "$RUNNER_TEMP/zombie-prior-reader.log"
+          echo ZOMBIE_MELEE_PRIOR_EXACT_OK native_projection=1 native_world_bytes=2 old_reader_actual_native_files=2
+      - name: Actual independent health rate and native SaveTitle cold
+        run: |
+          set -euo pipefail
+          export TC_PEACEFUL_HEALTH_ROOT="$RUNNER_TEMP/peaceful-health-native"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_health_policy_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/peaceful-health-native.log"
+          test "$(grep -c PEACEFUL_HEALTH_NATIVE_MOVEMENT_OK "$RUNNER_TEMP/peaceful-health-native.log")" = 2
+          test "$(grep -c PEACEFUL_HEALTH_ACTUAL_COLD_OK "$RUNNER_TEMP/peaceful-health-native.log")" = 2
+          for marker in PEACEFUL_HEALTH_NATIVE_EDGES_OK PEACEFUL_HEALTH_PAUSE_TRANSITION_OK PEACEFUL_HEALTH_PARTIAL_LIVE_CONTROL_OK; do
+            grep -Fq "$marker" "$RUNNER_TEMP/peaceful-health-native.log"
+          done
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_health_previous_reader -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/peaceful-health-current-reader.log"
+          grep -Fq PEACEFUL_HEALTH_PREVIOUS_READER_OK "$RUNNER_TEMP/peaceful-health-current-reader.log"
+      - name: Detached exact previous hunger policy and actual old native reader
+        run: |
+          set -euo pipefail
+          export TC_PEACEFUL_HEALTH_ROOT="$RUNNER_TEMP/peaceful-health-native"
+          prior="$RUNNER_TEMP/peaceful-health-prior"
+          git worktree add --detach "$prior" a58ef2f60621dfdb7cfafa4570350bd70812b028
+          test "$(git -C "$prior" rev-parse HEAD)" = a58ef2f60621dfdb7cfafa4570350bd70812b028
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_hunger_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/peaceful-health-prior.log"
+          grep -Fq PEACEFUL_HUNGER_NATIVE_POLICY_OK "$RUNNER_TEMP/peaceful-health-prior.log"
+          grep -Fq PEACEFUL_HUNGER_COSTS_TRANSITIONS_OK "$RUNNER_TEMP/peaceful-health-prior.log"
+          for marker in PEACEFUL_HUNGER_THRESHOLD_POLICY_OK PEACEFUL_HUNGER_ACTUAL_MELEE_OK PEACEFUL_HUNGER_ACTUAL_MINING_OK PEACEFUL_HUNGER_EFFECT_OK PEACEFUL_HUNGER_REGEN_OK PEACEFUL_LOW_RECOVERY_OBSERVATION; do
+            test "$(grep -c "$marker" "$RUNNER_TEMP/peaceful-health-prior.log")" = 2
+          done
+          test "$(grep -c PEACEFUL_HUNGER_CONTROL_OK "$RUNNER_TEMP/peaceful-health-prior.log")" = 4
+          export TC_HEALTH_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary Peaceful health previous native reader (test only)."
+          candidate=subprocess.check_output(["git","show","73e5bf7d47b96a582b13fbe4f7863bf6909c6622:jogo/src/render/mod.rs"])
+          assert candidate.count(marker)==1
+          fixture=marker+candidate.split(marker,1)[1]
+          p=Path(os.environ["TC_HEALTH_PRIOR"])/"jogo/src/render/mod.rs"
+          old=subprocess.check_output(["git","-C",os.environ["TC_HEALTH_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p.write_bytes(old+fixture)
+          assert p.read_bytes()==old+fixture
+          PY
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_health_previous_reader -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/peaceful-health-prior-reader.log"
+          grep -Fq PEACEFUL_HEALTH_PREVIOUS_READER_OK "$RUNNER_TEMP/peaceful-health-prior-reader.log"
+      - name: Actual native movement, actions, food effects and transitions
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          tests=(
+            ordinary_peaceful_hunger_low_state_observation
+            ordinary_peaceful_hunger_policy_actual_actions
+            ordinary_peaceful_hunger_policy_app
+            ordinary_peaceful_hunger_policy_costs_and_transitions
+            ordinary_peaceful_hunger_policy_effect_regeneration
+          )
+          for name in "${tests[@]}"; do
+            test_path="render::ordinary_peaceful_hunger_diagnostic::$name"
+            one="$RUNNER_TEMP/$name.log"
+            cargo test --locked --no-default-features --features "$FEATURES" --lib "$test_path" -- --exact --nocapture --test-threads=1 | tee "$one"
+            grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored' "$one"
+            cat "$one" >> "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          done
+          grep -Fq PEACEFUL_HUNGER_NATIVE_POLICY_OK "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          grep -Fq PEACEFUL_HUNGER_COSTS_TRANSITIONS_OK "$RUNNER_TEMP/peaceful-hunger-policy.log"
+          for marker in PEACEFUL_HUNGER_THRESHOLD_POLICY_OK PEACEFUL_HUNGER_ACTUAL_MELEE_OK PEACEFUL_HUNGER_ACTUAL_MINING_OK PEACEFUL_HUNGER_EFFECT_OK PEACEFUL_HUNGER_REGEN_OK PEACEFUL_LOW_HEALTH_RATE_OK; do
+            test "$(grep -c "$marker" "$RUNNER_TEMP/peaceful-hunger-policy.log")" = 2
+          done
+          test "$(grep -c PEACEFUL_HUNGER_CONTROL_OK "$RUNNER_TEMP/peaceful-hunger-policy.log")" = 4
+      - name: Detached exact preceding native diagnostic
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/peaceful-hunger-prior"
+          git worktree add --detach "$prior" 83a12a9f1d8e6b8726295208690c81c17b246a78
+          test "$(git -C "$prior" rev-parse HEAD)" = 83a12a9f1d8e6b8726295208690c81c17b246a78
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_peaceful_hunger_ -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/peaceful-hunger-prior.log"
+          grep -Fq PEACEFUL_HUNGER_NATIVE_DIAGNOSTIC_OK "$RUNNER_TEMP/peaceful-hunger-prior.log"
+          test "$(grep -c PEACEFUL_HUNGER_THRESHOLD_OBSERVED "$RUNNER_TEMP/peaceful-hunger-prior.log")" = 2
+          test "$(grep -c PEACEFUL_HUNGER_CONTROL_OK "$RUNNER_TEMP/peaceful-hunger-prior.log")" = 4
+          test "$(grep -c PEACEFUL_LOW_RECOVERY_OBSERVATION "$RUNNER_TEMP/peaceful-hunger-prior.log")" = 2
+      - name: Actual native setting policy and full ordinary frame death/cold/totem
+        run: |
+          set -euo pipefail
+          export TC_STARVE_ROOT="$RUNNER_TEMP/starvation-native"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_policy_ -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_POLICY_SETTINGS_OK "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_NATIVE_DEATH_COLD_OK "$RUNNER_TEMP/starvation-policy.log"
+          grep -Fq STARVATION_PARTIAL_COLD_OK "$RUNNER_TEMP/starvation-policy.log"
+          test "$(grep -c STARVATION_NATIVE_TOTEM_OK "$RUNNER_TEMP/starvation-policy.log")" = 2
+      - name: Exact Normal control and detached native parent diagnostic/reader
+        run: |
+          set -euo pipefail
+          export TC_STARVE_ROOT="$RUNNER_TEMP/starvation-native"
+          export TC_STARVE_NORMAL_WITNESS="$RUNNER_TEMP/starvation-normal-current"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_legacy_control_bytes -- --nocapture --test-threads=1
+          prior="$RUNNER_TEMP/starvation-policy-prior"
+          git worktree add --detach "$prior" 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          test "$(git -C "$prior" rev-parse HEAD)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_difficulty_app_observed -- --nocapture) | tee "$RUNNER_TEMP/starvation-prior-diagnostic.log"
+          grep -Fq ORDINARY_STARVATION_DIFFICULTY_DIAGNOSTIC_OK "$RUNNER_TEMP/starvation-prior-diagnostic.log"
+          export SP_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary starvation exact prior controls (append-only test only)."
+          candidate=subprocess.check_output(["git","show","936e7c273a8bce2fde31e7fc5968b14d43454355:jogo/src/render/mod.rs"])
+          fixture=marker+candidate.split(marker,1)[1]
+          p=Path(os.environ["SP_PRIOR"])/"jogo/src/render/mod.rs"
+          old=subprocess.check_output(["git","-C",os.environ["SP_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p.write_bytes(old+fixture)
+          assert p.read_bytes()==old+fixture
+          PY
+          export TC_STARVE_NORMAL_WITNESS="$RUNNER_TEMP/starvation-normal-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_legacy_control_bytes -- --nocapture --test-threads=1)
+          cmp "$RUNNER_TEMP/starvation-normal-current/normal-traces.txt" "$RUNNER_TEMP/starvation-normal-prior/normal-traces.txt"
+          cmp "$RUNNER_TEMP/starvation-normal-current/normal-save.dvxl" "$RUNNER_TEMP/starvation-normal-prior/normal-save.dvxl"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_starvation_previous_reader_actual -- --nocapture --test-threads=1) | tee "$RUNNER_TEMP/starvation-reader.log"
+          grep -Fq STARVATION_PREVIOUS_READER_OK "$RUNNER_TEMP/starvation-reader.log"
+          echo STARVATION_NATIVE_LEGACY_EXACT_OK normal_trace_bytes=1 normal_save_bytes=1 prior_actual_files=2
+      - name: Existing independent eight controls and shield target
+        run: |
+          set -euo pipefail
+          targets=(survival dot_fome_alimento dot_corrida_fome dot_cura_saturacao dot_efeitos_expiracao dot_leite dot_creeper dot_esqueleto dot_escudo)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/starvation-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "STARVATION_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'STARVATION_ALL_EXISTING_CONTROLS_OK targets=9'
+          else
+            prior="$RUNNER_TEMP/starvation-regression-parent"
+            git worktree add --detach "$prior" 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+            test "$(git -C "$prior" rev-parse HEAD)" = 9fc59e288e224b18d7bb260d77ffc9ddf4b3e2e1
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/starvation-parent-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "STARVATION_CONTROL_PARENT target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/starvation-current-$target.log" || true
+            done
+            echo 'STARVATION_EXISTING_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
+      - name: Existing independent water and ladder controls
+        run: |
+          set -euo pipefail
+          targets=(agua_vanilla dot_agua_java_empurrao dot_sons_nado dot_escada dot_escada_face_firme)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/swim-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "SWIM_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'SWIM_WATER_LADDER_CONTROLS_OK targets=5'
+          else
+            prior="$RUNNER_TEMP/swim-water-control-prior"
+            git worktree add --detach "$prior" c8f6059d162b604b9454baf8e8c46706ea014285
+            test "$(git -C "$prior" rev-parse HEAD)" = c8f6059d162b604b9454baf8e8c46706ea014285
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/swim-prior-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "SWIM_CONTROL_PRIOR target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/swim-current-$target.log" || true
+            done
+            echo 'SWIM_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
+      - name: Existing independent equipment and effect controls
+        run: |
+          set -euo pipefail
+          targets=(alquimia aldeia_zumbi dot_picareta_combate encantamento progressao)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/zero-melee-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "ZERO_MELEE_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'ZERO_MELEE_EQUIPMENT_EFFECT_CONTROLS_OK targets=5'
+          else
+            prior="$RUNNER_TEMP/zero-melee-current-parent"
+            test "$(git -C "$prior" rev-parse HEAD)" = c5bc5ff739c89212ec6779fb4adde449a043fa45
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/zero-melee-prior-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "ZERO_MELEE_CONTROL_PRIOR target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/zero-melee-current-$target.log" || true
+            done
+            echo 'ZERO_MELEE_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordinary-survival-integration-${{ matrix.os }}-logs
+          path: |
+            ${{ runner.temp }}/zero-melee*.log
+            ${{ runner.temp }}/still-swim*.log
+            ${{ runner.temp }}/zombie*.log
+            ${{ runner.temp }}/peaceful*.log
+            ${{ runner.temp }}/ordinary_peaceful_hunger*.log
+            ${{ runner.temp }}/starvation*.log
+            ${{ runner.temp }}/swim-*.log
+          if-no-files-found: warn
+  infestation:
+    needs: scope
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.101.0'
+      - name: Linux compile dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-survival-infestation-material
+      - name: Prepare exact prior visual head and separate scratch witness roots
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/infestation-d2-prior"
+          git worktree add --detach "$old" d2f950f46f5763e0287a509aa852c0c28cf9aaff
+          test "$(git -C "$old" rev-parse HEAD)" = d2f950f46f5763e0287a509aa852c0c28cf9aaff
+          git -C "$old" diff --exit-code
+          for label in current prior; do
+            root="$RUNNER_TEMP/infestation-$label"
+            mkdir "$root"
+            mkdir "$root/silk" "$root/hide"
+            printf 'INFESTED SILK CI WITNESS 1\n' > "$root/silk/infested-silk-ci.txt"
+            printf 'SILVERFISH HIDE CI WITNESS 1\n' > "$root/hide/silverfish-hide-ci.txt"
+          done
+      - name: Current actual integrated infestation and exact prior native endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          for label in current prior; do
+            if [ "$label" = current ]; then work="$GITHUB_WORKSPACE/jogo"; else work="$RUNNER_TEMP/infestation-d2-prior/jogo"; fi
+            root="$RUNNER_TEMP/infestation-$label"
+            export TECHCRAFT_INFESTED_SILK_WITNESS="$root/silk"
+            export TECHCRAFT_SILVERFISH_HIDE_WITNESS="$root/hide"
+            (cd "$work" && cargo test --locked --no-default-features --features "$FEATURES" --lib survival::infested_silk_touch_native_registry_diagnostic -- --exact --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infestation-$label-registry.log"
+            grep -Fq 'INFESTED_SILK_REGISTRY_DIAGNOSTIC_OK regular_manual=6 runtime_raw_equal=6 prior_nonmanual_contexts=18 regular_stone_control=1' "$RUNNER_TEMP/infestation-$label-registry.log"
+            (cd "$work" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::infested_silk_touch_native_app_diagnostic -- --exact --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infestation-$label-app.log"
+            grep -Fq 'INFESTED_SILK_APP_DIAGNOSTIC_OK regular_manual=6 controls=5 actual_held_left=11 native_pickup_place=6 native_cold=2' "$RUNNER_TEMP/infestation-$label-app.log"
+            (cd "$work" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::silverfish_native_hide_material_diagnostic -- --exact --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infestation-$label-hide.log"
+            grep -Fq 'SILVERFISH_HIDE_CORRECTION_OK actual_cases=6 ordinary_existing_positive=3 mossy_cobble_refusal=1 mossy_bricks_conservation=1 dirt_refusal=1 actual_cold=2' "$RUNNER_TEMP/infestation-$label-hide.log"
+            grep -Fq 'SILVERFISH_HIDE_MATERIAL_CONSERVED input_block=1602 input_item=1602 hidden_block=3614 silk_drop=1602 drop_places=1602' "$RUNNER_TEMP/infestation-$label-hide.log"
+            (cd "$work" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::infested_variant3_native_visual_projection_diagnostic -- --exact --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infestation-$label-visual-native.log"
+            grep -Fq 'INFESTED_VARIANT3_NATIVE_CORRECTED_OK actual_tile=998 legacy_projection_tile=168 native_terrain=24 native_inventory=24 native_drop=36 native_held=36 unchanged_mesh_controls=14 hotbar_seed_only=1 cube_no_sprite_allocation=1 base_layers=1330 sprite_total=1956' "$RUNNER_TEMP/infestation-$label-visual-native.log"
+            (cd "$work" && cargo test --locked --no-default-features --features "$FEATURES" --lib texpack::inventory_models::infested_variant3_local_menu_projection_diagnostic -- --exact --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infestation-$label-visual-local.log"
+            grep -Fq 'INFESTED_VARIANT3_LOCAL_CORRECTION_OK four_synthetic_sources=4 actual_importer_rebake=4 cap_cases=5 both_cap_nontrigger=1 route_guards=3 no_user_art=1' "$RUNNER_TEMP/infestation-$label-visual-local.log"
+            test "$(grep -c 'INFESTED_VARIANT3_CAP_CORRECTED case=' "$RUNNER_TEMP/infestation-$label-visual-local.log")" = 5
+            (cd "$work" && cargo test --locked --no-default-features --features "$FEATURES" --test masmorra -- --nocapture --test-threads=1) 2>&1 | tee "$RUNNER_TEMP/infestation-$label-masmorra-repaired.log"
+            grep -Fq 'test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$RUNNER_TEMP/infestation-$label-masmorra-repaired.log"
+            for name in silk plain; do test -s "$root/silk/$name.dvxl"; done
+            for name in mossy-cobble mossy-bricks mossy-bricks-silk; do test -s "$root/hide/$name.dvxl"; done
+          done
+          echo 'INFESTATION_REPAIRED_MASMORRA_CURRENT_PRIOR_OK tests_each=9 historical_raw_RED_run=52774800053 no_full_suite_claim=1'
+      - name: Compare five actual previous and integrated native archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee "$RUNNER_TEMP/infestation-native-archive-equality.log"
+          import os,pathlib,hashlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          for group,names in [("silk",("silk","plain")),("hide",("mossy-cobble","mossy-bricks","mossy-bricks-silk"))]:
+              for name in names:
+                  rel=pathlib.Path(group)/(name+".dvxl")
+                  a=(root/"infestation-prior"/rel).read_bytes()
+                  b=(root/"infestation-current"/rel).read_bytes()
+                  assert a==b,(group,name,len(a),len(b))
+                  print(f"INFESTATION_NATIVE_ARCHIVE_EQUAL group={group} case={name} bytes={len(a)} sha256={hashlib.sha256(a).hexdigest()}")
+          PY
+      - name: Independent exact main reader on all five integrated actual native saves
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/infestation-main-reader"
+          git worktree add --detach "$old" c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C "$old" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          git -C "$old" diff --exit-code
+          cd "$old/jogo"
+          test ! -e examples/infested_silk_prior_reader.rs
+          test ! -e examples/silverfish_hide_prior_reader.rs
+          cat > examples/infested_silk_prior_reader.rs <<'RS'
+          use jogo_voxel::{block::AIR,item::{ItemRegistry,ItemStack,ITEM_DIAMOND_PICKAXE,ITEM_STONE},
+              enchant::Enchantment,math::IVec3,save};
+          fn main(){
+              let root=std::path::PathBuf::from(std::env::args_os().nth(1).expect("witness root"));
+              assert_eq!(std::fs::read(root.join("infested-silk-ci.txt")).unwrap(),b"INFESTED SILK CI WITNESS 1\n");
+              let reg=ItemRegistry::new();
+              let at=IVec3::new(8,151,8);
+              for label in ["silk","plain"]{
+                  let path=root.join(format!("{label}.dvxl"));let bytes=std::fs::read(&path).unwrap();
+                  let load=save::game_from_bytes(&bytes).expect("previous native reader");
+                  assert_eq!(load.world.get_block(at),AIR);
+                  let mut tool=ItemStack::new(&reg,ITEM_DIAMOND_PICKAXE,1);
+                  tool.durability=tool.durability.map(|d|d-1);
+                  if label=="silk"{
+                      tool.enchants.set(Enchantment::SilkTouch,1);
+                      assert_eq!(load.world.drop_records().len(),1);
+                      assert_eq!(load.world.drop_records()[0].stack,ItemStack::new(&reg,ITEM_STONE,1));
+                      assert!(load.world.masmorra.peixes.is_empty());
+                  }else{
+                      assert!(load.world.drop_records().is_empty());
+                      assert_eq!(load.world.masmorra.peixes.len(),1);
+                      assert_eq!(load.world.masmorra.peixes[0].vida,8.);
+                      assert_eq!(load.world.masmorra.peixes[0].pos.block_pos(),at);
+                  }
+                  assert_eq!(load.player.unwrap().survival.inventory.held(),Some(tool));
+                  assert_eq!(std::fs::read(path).unwrap(),bytes);
+                  println!("INFESTED_SILK_PRIOR_READER case={label} native_read=1 exact_item_wear=1 exact_fish=1 unchanged=1 bytes={}",bytes.len());
+              }
+          }
+          RS
+          cat > examples/silverfish_hide_prior_reader.rs <<'RS'
+          use jogo_voxel::{block::{AIR,MOSSY_COBBLESTONE},estruturas_menores::MOSSY_STONE_BRICKS,
+              item::{ItemRegistry,ItemStack,ITEM_DIAMOND_PICKAXE,ITEM_MOSSY_STONE_BRICKS},
+              enchant::Enchantment,math::IVec3,masmorra::infestada,save};
+          fn main(){
+              let folder=std::path::PathBuf::from(std::env::args_os().nth(1).expect("witness root"));
+              assert_eq!(std::fs::read(folder.join("silverfish-hide-ci.txt")).unwrap(),b"SILVERFISH HIDE CI WITNESS 1\n");
+              let p=IVec3::new(8,151,8);let q=p+IVec3::new(1,0,0);
+              let reg=ItemRegistry::new();
+              assert_eq!(reg.get(ITEM_MOSSY_STONE_BRICKS).unwrap().places,Some(MOSSY_STONE_BRICKS));
+              let plain=ItemStack::new(&reg,ITEM_DIAMOND_PICKAXE,1);
+              let mut worn=plain;worn.durability=worn.durability.map(|n|n-1);
+              let mut silk=plain;silk.enchants.set(Enchantment::SilkTouch,1);
+              for (name,host,fish) in [("mossy-cobble",MOSSY_COBBLESTONE,1),("mossy-bricks",infestada(3),0),("mossy-bricks-silk",AIR,0)]{
+                  let path=folder.join(format!("{name}.dvxl"));let bytes=std::fs::read(&path).unwrap();
+                  let read=save::game_from_bytes(&bytes).expect("exact main native reader");
+                  assert_eq!(read.world.get_block(p),AIR);
+                  assert_eq!(read.world.get_block(q),host);
+                  assert_eq!(read.world.masmorra.peixes.len(),fish);
+                  if fish==1{
+                      assert_eq!(read.world.masmorra.peixes[0].vida,8.);
+                      assert_eq!(read.world.masmorra.peixes[0].pos.block_pos(),p);
+                  }
+                  let inv=read.player.unwrap().survival.inventory;
+                  assert_eq!(inv.slots[0],Some(worn));
+                  if name=="mossy-bricks-silk"{
+                      assert_eq!(read.world.drop_records().len(),1);
+                      assert_eq!(read.world.drop_records()[0].stack,ItemStack::new(&reg,ITEM_MOSSY_STONE_BRICKS,1));
+                      let mut used=silk;used.durability=used.durability.map(|n|n-1);
+                      assert_eq!(inv.held(),Some(used));assert_eq!(inv.slots[1],Some(used));
+                  }else{
+                      assert!(read.world.drop_records().is_empty());
+                      assert_eq!(inv.held(),Some(worn));assert_eq!(inv.slots[1],Some(silk));
+                  }
+                  assert_eq!(std::fs::read(path).unwrap(),bytes);
+                  println!("SILVERFISH_HIDE_PRIOR_READER case={name} native_read=1 exact_material_fish_tools=1 unchanged=1 bytes={}",bytes.len());
+              }
+          }
+          RS
+          git diff --exit-code
+          cargo run --locked --no-default-features --features "$FEATURES" --example infested_silk_prior_reader -- "$RUNNER_TEMP/infestation-current/silk" 2>&1 | tee "$RUNNER_TEMP/infestation-main-silk-reader.log"
+          for name in silk plain; do grep -Fq "INFESTED_SILK_PRIOR_READER case=$name native_read=1" "$RUNNER_TEMP/infestation-main-silk-reader.log"; done
+          cargo run --locked --no-default-features --features "$FEATURES" --example silverfish_hide_prior_reader -- "$RUNNER_TEMP/infestation-current/hide" 2>&1 | tee "$RUNNER_TEMP/infestation-main-hide-reader.log"
+          for name in mossy-cobble mossy-bricks mossy-bricks-silk; do grep -Fq "SILVERFISH_HIDE_PRIOR_READER case=$name native_read=1" "$RUNNER_TEMP/infestation-main-hide-reader.log"; done
+      - name: Independently compiled exact d2 and integrated full production atlas equality
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/infestation-atlas"
+          mkdir "$out" "$out/prior" "$out/current"
+          cat > "$out/atlas_bytes.rs" <<'RS'
+          use std::io::Write;
+          fn main(){
+              let folder=std::path::PathBuf::from(std::env::args_os().nth(1).expect("fresh witness directory"));
+              let terrain=jogo_voxel::texture::generate_atlas();
+              let sprites=jogo_voxel::viewmodel::SpriteAtlas::construir(&terrain);
+              assert_eq!(sprites.primeira_camada,1330);
+              assert_eq!(sprites.total_camadas(),1956);
+              for (name,bytes) in [("terrain.rgba",terrain.as_slice()),("sprite.rgba",sprites.camadas.as_slice())]{
+                  let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(name)).unwrap();
+                  f.write_all(bytes).unwrap();f.sync_all().unwrap();
+                  println!("VARIANT3_PRODUCTION_ATLAS_BYTES name={name} bytes={}",bytes.len());
+              }
+          }
+          RS
+          for label in prior current; do
+            if [ "$label" = prior ]; then work="$RUNNER_TEMP/infestation-d2-prior/jogo"; else work="$GITHUB_WORKSPACE/jogo"; fi
+            test ! -e "$work/examples/infested_variant3_atlas_bytes.rs"
+            cp "$out/atlas_bytes.rs" "$work/examples/infested_variant3_atlas_bytes.rs"
+            (cd "$work" && git diff --exit-code && cargo run --locked --no-default-features --features "$FEATURES" --example infested_variant3_atlas_bytes -- "$out/$label") 2>&1 | tee "$RUNNER_TEMP/infestation-atlas-$label.log"
+          done
+          python - <<'PY' | tee "$RUNNER_TEMP/infestation-atlas-equality.log"
+          import os,pathlib,hashlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"infestation-atlas"
+          for name,layers in [("terrain.rgba",1330),("sprite.rgba",1956-1330)]:
+              a=(root/"prior"/name).read_bytes();b=(root/"current"/name).read_bytes()
+              assert len(a)==layers*64*64*4 and a==b
+              print(f"INFESTATION_PRODUCTION_ATLAS_EQUAL name={name} layers={layers} bytes={len(a)} sha256={hashlib.sha256(a).hexdigest()}")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordinary-infestation-integration-${{ matrix.os }}-logs
+          path: ${{ runner.temp }}/infestation-*.log
+          if-no-files-found: warn
+  magma:
+    needs: scope
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Linux native build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-survival-infestation-magma-policy
+      - name: Actual native cadence, protections, movement, death and cold
+        run: |
+          set -euo pipefail
+          export TC_MAGMA_FLOOR_OLD=0
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-policy-current"
+          export TC_MAGMA_DEATH_WITNESS="$RUNNER_TEMP/magma-floor-death-current"
+          mkdir "$TC_MAGMA_DEATH_WITNESS"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_geometry_and_owner_controls -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-geometry.log"
+          grep -Fq MAGMA_FLOOR_GEOMETRY_OWNER_OK "$RUNNER_TEMP/magma-floor-geometry.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_native_ -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-policy-current.log"
+          grep -Fq MAGMA_FLOOR_NATIVE_POLICY_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_UNCHANGED_OK "$RUNNER_TEMP/magma-floor-policy-current.log")" = 5
+          test "$(grep -c MAGMA_FLOOR_POLICY_COLD_OK "$RUNNER_TEMP/magma-floor-policy-current.log")" = 6
+          grep -Fq MAGMA_FLOOR_COLD_LOCAL_PHASE_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
+          grep -Fq MAGMA_FLOOR_NATIVE_TRANSITIONS_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
+          grep -Fq MAGMA_FLOOR_NATIVE_DEATH_OK "$RUNNER_TEMP/magma-floor-policy-current.log"
+          test "$(grep -c MAGMA_FLOOR_DEATH_MOTION_OK "$RUNNER_TEMP/magma-floor-policy-current.log")" = 2
+          grep -Fq 'MAGMA_FLOOR_DEATH_MOTION_OK case=magma ' "$RUNNER_TEMP/magma-floor-policy-current.log"
+          grep -Fq 'MAGMA_FLOOR_DEATH_MOTION_OK case=campfire ' "$RUNNER_TEMP/magma-floor-policy-current.log"
+          cmp "$TC_MAGMA_DEATH_WITNESS/magma-death-motion.txt" "$TC_MAGMA_DEATH_WITNESS/campfire-death-motion.txt"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_TOTEM_OK "$RUNNER_TEMP/magma-floor-policy-current.log")" = 2
+          cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_previous_reader -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/magma-floor-policy-current-reader.log"
+          grep -Fq MAGMA_FLOOR_POLICY_PREVIOUS_READER_OK "$RUNNER_TEMP/magma-floor-policy-current-reader.log"
+      - name: Exact original diagnostic and original native reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/magma-floor-prior"
+          git worktree add --detach "$prior" 2898e62f29693dcca1936909a1905d66a70010aa
+          test "$(git -C "$prior" rev-parse HEAD)" = 2898e62f29693dcca1936909a1905d66a70010aa
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-original"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_diagnostic_native -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-original.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_OBSERVED "$RUNNER_TEMP/magma-floor-original.log")" = 5
+          grep -Fq MAGMA_FLOOR_EXISTING_CONTACT_POSITIVE_OK "$RUNNER_TEMP/magma-floor-original.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_COLD_OK "$RUNNER_TEMP/magma-floor-original.log")" = 6
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_previous_reader -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-original-reader.log"
+          grep -Fq MAGMA_FLOOR_PREVIOUS_READER_OK "$RUNNER_TEMP/magma-floor-original-reader.log"
+      - name: Exact prior native witness, unchanged archives and corrected archive reader
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/magma-floor-prior"
+          test "$(git -C "$prior" rev-parse HEAD)" = 2898e62f29693dcca1936909a1905d66a70010aa
+          export TC_MAGMA_FLOOR_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          marker=b"\n\n// BEGIN ordinary magma floor native policy matrix (test only)."
+          candidate=subprocess.check_output(["git","show","HEAD:jogo/src/render/mod.rs"])
+          assert candidate.count(marker)==1
+          reader=marker+candidate.split(marker,1)[1]
+          base=subprocess.check_output(["git","-C",os.environ["TC_MAGMA_FLOOR_PRIOR"],"show","HEAD:jogo/src/render/mod.rs"])
+          p=Path(os.environ["TC_MAGMA_FLOOR_PRIOR"])/"jogo/src/render/mod.rs"
+          p.write_bytes(base+reader)
+          assert p.read_bytes()==base+reader
+          PY
+          export TC_MAGMA_FLOOR_OLD=1
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-policy-prior"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_native_matrix -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-policy-prior.log"
+          grep -Fq MAGMA_FLOOR_OLD_OBSERVED_OK "$RUNNER_TEMP/magma-floor-policy-prior.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_UNCHANGED_OK "$RUNNER_TEMP/magma-floor-policy-prior.log")" = 5
+          test "$(grep -c MAGMA_FLOOR_POLICY_COLD_OK "$RUNNER_TEMP/magma-floor-policy-prior.log")" = 6
+          grep -Fq MAGMA_FLOOR_COLD_LOCAL_PHASE_OK "$RUNNER_TEMP/magma-floor-policy-prior.log"
+          export TC_MAGMA_DEATH_WITNESS="$RUNNER_TEMP/magma-floor-death-prior"
+          mkdir "$TC_MAGMA_DEATH_WITNESS"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_native_legacy_death_rows -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-death-prior.log"
+          grep -Fq 'MAGMA_FLOOR_DEATH_MOTION_OK case=campfire ' "$RUNNER_TEMP/magma-floor-death-prior.log"
+          cmp "$RUNNER_TEMP/magma-floor-death-current/magma-death-motion.txt" "$TC_MAGMA_DEATH_WITNESS/campfire-death-motion.txt"
+          cmp "$RUNNER_TEMP/magma-floor-death-current/campfire-death-motion.txt" "$TC_MAGMA_DEATH_WITNESS/campfire-death-motion.txt"
+          echo 'MAGMA_FLOOR_DEATH_PRIOR_EXACT_OK actual_shell_frozen=1 independent_existing_campfire_trajectory=1 conservation=1'
+          for name in stone-normal magma-sneak magma-resist magma-creative campfire-positive; do
+            for suffix in .dvxl -state.txt; do
+              cmp "$RUNNER_TEMP/magma-floor-policy-current/$name$suffix" "$RUNNER_TEMP/magma-floor-policy-prior/$name$suffix"
+            done
+          done
+          for name in magma-normal stone-normal magma-sneak magma-resist magma-creative campfire-positive; do
+            cmp "$RUNNER_TEMP/magma-floor-policy-current/$name-world.dvxl" "$RUNNER_TEMP/magma-floor-policy-prior/$name-world.dvxl"
+          done
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-policy-current"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_previous_reader -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-policy-prior-reader.log"
+          grep -Fq MAGMA_FLOOR_POLICY_PREVIOUS_READER_OK "$RUNNER_TEMP/magma-floor-policy-prior-reader.log"
+          echo 'MAGMA_FLOOR_POLICY_PRIOR_EXACT_OK unchanged_native_archives=5 unchanged_world_projections=6 actual_prior_reader=6'
+      - name: Independent inherited environmental controls
+        run: |
+          set -euo pipefail
+          targets=(dot_cacto_jogador dot_contato_fogueira dot_fogueira survival dot_queda_agua)
+          failed=()
+          for target in "${targets[@]}"; do
+            log="$RUNNER_TEMP/magma-floor-current-$target.log";status=0
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 > "$log" 2>&1 || status=$?
+            cat "$log";echo "MAGMA_FLOOR_CONTROL_CURRENT target=$target status=$status"
+            if [[ "$status" != 0 ]]; then failed+=("$target"); fi
+          done
+          if ((${#failed[@]} == 0)); then
+            echo 'MAGMA_FLOOR_EXISTING_CONTROLS_OK targets=5'
+          else
+            prior="$RUNNER_TEMP/magma-floor-prior"
+            test "$(git -C "$prior" rev-parse HEAD)" = 2898e62f29693dcca1936909a1905d66a70010aa
+            for target in "${failed[@]}"; do
+              log="$RUNNER_TEMP/magma-floor-prior-$target.log";status=0
+              (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1) > "$log" 2>&1 || status=$?
+              cat "$log";echo "MAGMA_FLOOR_CONTROL_PRIOR target=$target status=$status"
+              diff -u "$log" "$RUNNER_TEMP/magma-floor-current-$target.log" || true
+            done
+            echo 'MAGMA_FLOOR_CONTROL_RED no_inherited_failure_waiver=1'
+            exit 1
+          fi
+      - name: Exact independent validated magma source native archive and death witness
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/magma-floor-validated-source"
+          git worktree add --detach "$prior" 9ced931ece1d74a69fb8830c974bbb1825e06f8c
+          test "$(git -C "$prior" rev-parse HEAD)" = 9ced931ece1d74a69fb8830c974bbb1825e06f8c
+          export TC_MAGMA_FLOOR_OLD=0
+          export TC_MAGMA_FLOOR_ROOT="$RUNNER_TEMP/magma-floor-policy-source"
+          export TC_MAGMA_DEATH_WITNESS="$RUNNER_TEMP/magma-floor-death-source"
+          mkdir "$TC_MAGMA_DEATH_WITNESS"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib ordinary_magma_floor_policy_native_ -- --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/magma-floor-source.log"
+          grep -Fq MAGMA_FLOOR_NATIVE_POLICY_OK "$RUNNER_TEMP/magma-floor-source.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_UNCHANGED_OK "$RUNNER_TEMP/magma-floor-source.log")" = 5
+          test "$(grep -c MAGMA_FLOOR_POLICY_COLD_OK "$RUNNER_TEMP/magma-floor-source.log")" = 6
+          grep -Fq MAGMA_FLOOR_COLD_LOCAL_PHASE_OK "$RUNNER_TEMP/magma-floor-source.log"
+          grep -Fq MAGMA_FLOOR_NATIVE_TRANSITIONS_OK "$RUNNER_TEMP/magma-floor-source.log"
+          grep -Fq MAGMA_FLOOR_NATIVE_DEATH_OK "$RUNNER_TEMP/magma-floor-source.log"
+          test "$(grep -c MAGMA_FLOOR_NATIVE_TOTEM_OK "$RUNNER_TEMP/magma-floor-source.log")" = 2
+          test "$(grep -c MAGMA_FLOOR_DEATH_MOTION_OK "$RUNNER_TEMP/magma-floor-source.log")" = 2
+          for name in magma-normal stone-normal magma-sneak magma-resist magma-creative campfire-positive; do
+            for suffix in .dvxl -state.txt -world.dvxl; do
+              cmp "$RUNNER_TEMP/magma-floor-policy-current/$name$suffix" "$TC_MAGMA_FLOOR_ROOT/$name$suffix"
+            done
+          done
+          for name in magma campfire; do
+            cmp "$RUNNER_TEMP/magma-floor-death-current/$name-death-motion.txt" "$TC_MAGMA_DEATH_WITNESS/$name-death-motion.txt"
+          done
+          echo 'MAGMA_FLOOR_VALIDATED_SOURCE_EXACT_OK all_archives_state_world=6 death_motion=2 actual_source_native=1'
+      - name: Retain diagnostic and control text logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: magma-floor-diagnostic-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/magma-floor-*.log
+          if-no-files-found: warn
+          retention-days: 7
