@@ -1196,6 +1196,24 @@ mod tests {
         world
     }
 
+    #[cfg(feature="visual-evoker-vex-astra")]
+    #[test]
+    fn evocador_restaurado_nao_repete_magia(){
+        let seed=42;
+        let (_,plan)=first_mansion(seed);
+        let post=plan.evokers[0];
+        let mut state=StructureState::default();
+        state.delivered.insert(post);
+        let pos=Vec3::new(post.x as f32+0.5,post.y as f32,post.z as f32+0.5);
+        let mut m=Mob::new(MobKind::Evoker,pos,morador_seed(seed,post));
+        m.mansion_post=Some(post);
+        m.spell_fx=Some((0.0,true));
+        let saved=snapshot_morador(&m).unwrap();
+        let loaded=restaurar_morador(seed,saved,&state).unwrap();
+        assert_eq!(snapshot_morador(&loaded),Some(saved));
+        assert!(loaded.spell_fx.is_none());
+    }
+
     #[test]
     fn evocador_invoca_vexes_presas_e_dropa_totem() {
         let world = arena();

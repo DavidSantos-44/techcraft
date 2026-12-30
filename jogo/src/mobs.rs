@@ -931,6 +931,9 @@ pub struct Mob {
     fang_count:u8,
     /// Alterna presas/invocação a cada conjuração do evocador.
     cast_vex_next:bool,
+    // Apenas apresentação do último feitiço efetivamente emitido.
+    #[cfg(feature="visual-evoker-vex-astra")]
+    pub(crate) spell_fx:Option<(f32,bool)>,
     /// Cura do zumbi aldeão em andamento (segundos restantes; 0 =
     /// não está curando). Ao zerar, vira aldeão.
     pub cure_timer:f32,
@@ -1110,6 +1113,7 @@ impl Mob {
             rng: seed | 1,
             slime:crate::slime::State::default(),husk:crate::husk::Conversion::default(),cave_climbing:false,
             witch: crate::witch::Runtime::default(),
+            #[cfg(feature="visual-evoker-vex-astra")] spell_fx:None,
             witch_seen:0,witch_route:None,witch_retry:0.,beam_charge:0.,fangs:[(Vec3::ZERO,0.);16],fang_count:0,cast_vex_next:false,cure_timer:0.,
             camel_sitting:false,dash_left:0.,dash_cooldown:0.,
             sniff_cooldown:crate::mobs_novos::SNIFFER_DIG_MIN_SECS,sniff_left:0.,
@@ -2216,12 +2220,13 @@ impl Mob {
         self.home_center=Some(home);
     }
 
+    pub(crate) fn vex_lifetime(&self)->f32{30.+(self.id%61)as f32}
     /// Vex: voa direto ao jogador atravessando paredes (clássico),
     /// com balanço senoidal; morde no alcance e some sozinho quando
     /// o tempo de invocação acaba (30–90 s pela seed).
     fn tick_vex(&mut self,world:&World,dt:f32,player_pos:Vec3,player_targetable:bool,out:&mut MobOutcome){
         let def=self.def();
-        let lifetime=30.+(self.id%61)as f32;
+        let lifetime=self.vex_lifetime();
         if self.age>lifetime{self.health=0.;return;}
         let target=player_pos+Vec3::new(0.,0.9,0.);
         let to=target-(self.pos+Vec3::new(0.,0.4,0.));
@@ -3835,6 +3840,8 @@ impl Mob {
         }
     }
 
+    #[cfg(feature="visual-evoker-vex-astra")]
+    pub(crate) fn visible_fangs(&self)->&[(Vec3,f32)]{&self.fangs[..self.fang_count as usize]}
     fn tick_fangs(&mut self,dt:f32,player_pos:Vec3,player_targetable:bool,village_targets:&[(u64,Vec3)],out:&mut MobOutcome){
         let mut kept=0u8;
         for i in 0..self.fang_count as usize{
@@ -3872,6 +3879,8 @@ impl Mob {
     /// (teto de vexes vivos por perto respeitado pelo chamador).
     fn cast_evoker(&mut self,world:&World,player_pos:Vec3,vex_alive:usize,out:&mut MobOutcome){
         self.cast_vex_next=!self.cast_vex_next;
+        #[cfg(feature="visual-evoker-vex-astra")]
+        { self.spell_fx=(!self.cast_vex_next || vex_alive<8).then_some((self.age,self.cast_vex_next)); }
         if self.cast_vex_next{
             if vex_alive>=8{return;}
             for i in 0..3{

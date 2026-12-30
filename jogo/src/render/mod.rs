@@ -229,6 +229,7 @@ mod ocaso;
 #[cfg(feature="visual-ovelha-astra")]mod velo;
 #[cfg(feature="visual-blaze-astra")]mod faisca;
 #[cfg(feature="visual-ghast-astra")]mod lamento;
+#[cfg(feature="visual-evoker-vex-astra")]mod sigilo;
 #[cfg(feature="visual-slime-astra")]mod gel;
 #[cfg(feature="visual-endermite-astra")]mod fenda;
 #[cfg(feature="visual-magma-astra")]mod basalto;
@@ -915,6 +916,7 @@ struct Gfx {
     #[cfg(feature="visual-ovelha-astra")]velo:velo::Renderer,
     #[cfg(feature="visual-blaze-astra")]faisca:faisca::Renderer,
     #[cfg(feature="visual-ghast-astra")]lamento:lamento::Renderer,
+    #[cfg(feature="visual-evoker-vex-astra")]sigilo:sigilo::Renderer,
     #[cfg(feature="visual-slime-astra")]gel:gel::Renderer,
     #[cfg(feature="visual-endermite-astra")]fenda:fenda::Renderer,
     #[cfg(feature="visual-magma-astra")]basalto:basalto::Renderer,
@@ -1842,6 +1844,7 @@ impl Gfx {
         #[cfg(feature="visual-ovelha-astra")]let velo=velo::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-blaze-astra")]let faisca=faisca::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-ghast-astra")]let lamento=lamento::Renderer::new(&device,&queue,format,&bind_layout);
+        #[cfg(feature="visual-evoker-vex-astra")]let sigilo=sigilo::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-slime-astra")]let gel=gel::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-endermite-astra")]let fenda=fenda::Renderer::new(&device,&queue,format,&bind_layout);
         #[cfg(feature="visual-magma-astra")]let basalto=basalto::Renderer::new(&device,&queue,format,&bind_layout);
@@ -1939,6 +1942,7 @@ impl Gfx {
             #[cfg(feature="visual-ovelha-astra")]velo,
             #[cfg(feature="visual-blaze-astra")]faisca,
             #[cfg(feature="visual-ghast-astra")]lamento,
+            #[cfg(feature="visual-evoker-vex-astra")]sigilo,
             #[cfg(feature="visual-slime-astra")]gel,
             #[cfg(feature="visual-endermite-astra")]fenda,
             #[cfg(feature="visual-magma-astra")]basalto,
@@ -2262,6 +2266,7 @@ impl Gfx {
         #[cfg(feature="visual-ovelha-astra")]flock:&velo::Frame,
         #[cfg(feature="visual-blaze-astra")]blaze_frame:&faisca::Frame,
         #[cfg(feature="visual-ghast-astra")]ghast_frame:&lamento::Frame,
+        #[cfg(feature="visual-evoker-vex-astra")]spell_frame:&sigilo::Frame,
         #[cfg(feature="visual-slime-astra")]slime_frame:&gel::Frame,
         #[cfg(feature="visual-endermite-astra")]mites:&fenda::Frame,
         #[cfg(feature="visual-magma-astra")]lava_frame:&basalto::Frame,
@@ -2346,6 +2351,7 @@ impl Gfx {
         #[cfg(feature="visual-ovelha-astra")]{stats.entity_vertices+=self.velo.upload(&self.queue,flock);}
         #[cfg(feature="visual-blaze-astra")]{stats.entity_vertices+=self.faisca.upload(&self.queue,blaze_frame);}
         #[cfg(feature="visual-ghast-astra")]{stats.entity_vertices+=self.lamento.upload(&self.queue,ghast_frame);}
+        #[cfg(feature="visual-evoker-vex-astra")]{stats.entity_vertices+=self.sigilo.upload(&self.queue,spell_frame);}
         #[cfg(feature="visual-slime-astra")]{stats.entity_vertices+=self.gel.upload(&self.queue,slime_frame);}
         #[cfg(feature="visual-endermite-astra")]{stats.entity_vertices+=self.fenda.upload(&self.queue,mites);}
         #[cfg(feature="visual-magma-astra")]{stats.entity_vertices+=self.basalto.upload(&self.queue,lava_frame);}
@@ -2557,6 +2563,7 @@ impl Gfx {
             #[cfg(feature="visual-ovelha-astra")]self.velo.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-blaze-astra")]self.faisca.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-ghast-astra")]self.lamento.draw(&mut pass,&self.bind_group);
+            #[cfg(feature="visual-evoker-vex-astra")]self.sigilo.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-slime-astra")]self.gel.opaque(&mut pass,&self.bind_group);
             #[cfg(feature="visual-endermite-astra")]self.fenda.draw(&mut pass,&self.bind_group);
             #[cfg(feature="visual-magma-astra")]self.basalto.draw(&mut pass,&self.bind_group);
@@ -2599,6 +2606,7 @@ impl Gfx {
                 }
             }
 
+            #[cfg(feature="visual-evoker-vex-astra")]self.sigilo.ghosts(&mut pass,&self.bind_group);
             #[cfg(feature="visual-slime-astra")]self.gel.transparent(&mut pass,&self.bind_group);
             #[cfg(feature="visual-allay-astra")]
             self.lume.wings(&mut pass,&self.bind_group);
@@ -3093,6 +3101,7 @@ struct App {
     #[cfg(feature="visual-ovelha-astra")]velo:std::cell::RefCell<velo::Frame>,
     #[cfg(feature="visual-blaze-astra")]faisca:std::cell::RefCell<faisca::Frame>,
     #[cfg(feature="visual-ghast-astra")]lamento:std::cell::RefCell<lamento::Frame>,
+    #[cfg(feature="visual-evoker-vex-astra")]sigilo:std::cell::RefCell<sigilo::Frame>,
     #[cfg(feature="visual-slime-astra")]gel:std::cell::RefCell<gel::Frame>,
     #[cfg(feature="visual-endermite-astra")]fenda:std::cell::RefCell<fenda::Frame>,
     #[cfg(feature="visual-magma-astra")]basalto:std::cell::RefCell<basalto::Frame>,
@@ -3520,6 +3529,7 @@ impl App {
             #[cfg(feature="visual-ovelha-astra")]velo:Default::default(),
             #[cfg(feature="visual-blaze-astra")]faisca:Default::default(),
             #[cfg(feature="visual-ghast-astra")]lamento:Default::default(),
+            #[cfg(feature="visual-evoker-vex-astra")]sigilo:Default::default(),
             #[cfg(feature="visual-slime-astra")]gel:Default::default(),
             #[cfg(feature="visual-endermite-astra")]fenda:Default::default(),
             #[cfg(feature="visual-magma-astra")]basalto:Default::default(),
@@ -11255,6 +11265,7 @@ impl App {
         #[cfg(feature="visual-ovelha-astra")]self.velo.get_mut().reset();
         #[cfg(feature="visual-blaze-astra")]self.faisca.get_mut().reset();
         #[cfg(feature="visual-ghast-astra")]self.lamento.get_mut().reset();
+        #[cfg(feature="visual-evoker-vex-astra")]self.sigilo.get_mut().reset();
         #[cfg(feature="visual-slime-astra")]self.gel.get_mut().reset();
         #[cfg(feature="visual-magma-astra")]self.basalto.get_mut().reset();
         std::mem::swap(&mut self.wither, &mut inactive.wither);
@@ -13168,6 +13179,7 @@ impl App {
                 #[cfg(feature="visual-ovelha-astra")]self.velo.get_mut().reset();
                 #[cfg(feature="visual-blaze-astra")]self.faisca.get_mut().reset();
                 #[cfg(feature="visual-ghast-astra")]self.lamento.get_mut().reset();
+                #[cfg(feature="visual-evoker-vex-astra")]self.sigilo.get_mut().reset();
                 #[cfg(feature="visual-slime-astra")]self.gel.get_mut().reset();
                 #[cfg(feature="visual-magma-astra")]self.basalto.get_mut().reset();
                 self.wither = loaded.wither;
@@ -16568,6 +16580,7 @@ impl App {
             #[cfg(feature="visual-ovelha-astra")]self.velo.get_mut().reset();
             #[cfg(feature="visual-blaze-astra")]self.faisca.get_mut().reset();
             #[cfg(feature="visual-ghast-astra")]self.lamento.get_mut().reset();
+            #[cfg(feature="visual-evoker-vex-astra")]self.sigilo.get_mut().reset();
             #[cfg(feature="visual-slime-astra")]self.gel.get_mut().reset();
             #[cfg(feature="visual-magma-astra")]self.basalto.get_mut().reset();
             #[cfg(feature="visual-enderman-astra")]
@@ -16669,6 +16682,8 @@ impl App {
         #[cfg(feature="visual-ghast-astra")]{
             self.lamento.borrow_mut().clear();
         }
+        #[cfg(feature="visual-evoker-vex-astra")]
+        self.sigilo.borrow_mut().clear();
         #[cfg(feature="visual-slime-astra")]{
             self.gel.borrow_mut().clear(self.player.eye(),time);
         }
@@ -16911,6 +16926,12 @@ impl App {
             if self.gfx.is_some() && mob.kind==MobKind::Blaze{
                 if view.is_some_and(|v|outside_entity_sides(v,mob.pos+Vec3::new(0.,1.2,0.),1.8)){continue;}
                 if self.faisca.borrow_mut().add(mob,self.player.eye(),&self.world){continue;}
+            }
+            #[cfg(feature="visual-evoker-vex-astra")]
+            if self.gfx.is_some() && matches!(mob.kind,MobKind::Evoker|MobKind::Vex){
+                let inside=mob.kind==MobKind::Vex && self.world.is_solid((mob.pos+Vec3::new(0.,0.4,0.)).block_pos());
+                self.sigilo.borrow_mut().add(mob,self.player.eye(),inside);
+                continue;
             }
             #[cfg(feature="visual-ghast-astra")]
             if self.gfx.is_some() && mob.kind==MobKind::Ghast{
@@ -19902,6 +19923,7 @@ impl ApplicationHandler for App {
                             #[cfg(feature="visual-ovelha-astra")]&self.velo.borrow(),
                             #[cfg(feature="visual-blaze-astra")]&self.faisca.borrow(),
                             #[cfg(feature="visual-ghast-astra")]&self.lamento.borrow(),
+                            #[cfg(feature="visual-evoker-vex-astra")]&self.sigilo.borrow(),
                             #[cfg(feature="visual-slime-astra")]&self.gel.borrow(),
                             #[cfg(feature="visual-endermite-astra")]&self.fenda.borrow(),
                             #[cfg(feature="visual-magma-astra")]&self.basalto.borrow(),
