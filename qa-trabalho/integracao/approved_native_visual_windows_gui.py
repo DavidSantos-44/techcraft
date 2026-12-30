@@ -148,7 +148,7 @@ def order(root,on,env,out,label):
     options={k:v for k,v in env.items() if not k.upper().startswith(("TECHCRAFT_","COMPOSITE_PACKAGE_"))}
     options["COMPOSITE_PACKAGE_MENU_ROOT"]=str(root.resolve())
     q=subprocess.run([str(on),"approved_composite_package_menu_order","--ignored","--nocapture","--test-threads=1"],
-        cwd=on.parent(),env=options,capture_output=True,encoding="utf-8",errors="strict",timeout=30)
+        cwd=on.parent,env=options,capture_output=True,encoding="utf-8",errors="strict",timeout=30)
     contents=q.stdout+q.stderr;write(out/(label+"-native-order.log"),contents.encode("utf-8"));print(contents,flush=True)
     assert inventory(root)==before,"native menu-order witness touched extracted tree"
     assert q.returncode==0 and "COMPOSITE_PACKAGE_MENU_ORDER_OK exact_six_native=6 old_priority_absent=1 read_only=1" in contents
