@@ -18,7 +18,9 @@ jobs:
         run: |
           set -euo pipefail
           parent=b467f07a4c5829540d0877d44bd4091a75659b61
-          test "$(git rev-parse HEAD^)" = "$parent"
+          test "$(git rev-parse HEAD^)" = e13afcbad8f772849301301ba5589694c10d9c6d
+          test "$(git rev-parse HEAD~2)" = "$parent"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-cartography-native-table-zoom-audit.yml
           test "$(git diff --name-only "$parent" HEAD)" = .github/workflows/qa-cartography-native-table-zoom-audit.yml
           for ref in e2022ffca274b524b06b966d45488147a28e7c06 c1a911cecaddf2100b9d3c090b7474e89445091d ecc03bde84d4183a5c4ea53700304cd129c88519 414ba73c0043c37875e90a26088d153278639499 e1507cdfca87f5b3850710318c217819523c7405 c592c4470f098540c1a6c181cbd4af0e0ad75081 39a37279a3c9ce6393f8ab8dcc8614da07ccae79 37857af0fda9193d82af718ec817694b41f88547 5221573605ecaed7bea28852e49616f0ee2867bf 09d29cfb72d3249f16d7d8e4384acd54306c7748 46fea6410f6231ddeb8461d7854a246ccf801b6b 1ecf3eaf66006bf89aa08da5b1c254d59f844694 6ea1fd2c43c793f89bec9545d9d157e4da122c42 c56b9bb05ea5a463320cbd6c12882c4c86c77d8d 7333155dc46b30629995a3933e5b9696beffa53c ba68029b067d20f1da6cff0630dc21eec967b777 713bcd1670b72491d6dd43b7fccf8c5f69ff1ad3 a109a22ea0074367978fc73b44a282cd06c210a6 b5437953840e0029d127156fb1c32788a1847981 16f1b85c4f093c4505ca9924772940ae12ecdd6b fc6ab7a9d70b991bc208f4520a4aca320509b24f 5690fa44cfc6c4487d5065c063c97a9c8a5d0d70 86f2a22f7b53e111c109dbf38634533aa9188e17 f7c0aa9a5c3914c1cee35d600161421af3a89dd3 ec5d31c2323359b47f664b65fdbcc3ba12c9aa2d 7c4a4cc439b969d51b69da8d6a29e282b230d7bc dd07d0b528d6e5efb819d83b7f0aa217b5762b19 b467f07a4c5829540d0877d44bd4091a75659b61 5f9719910f9f98005784a4f859b26be1c5fd8454 96ab15a9c5c752b7f4b7f68d34682f25446ac390 c001067ef743b3d847007eb4c19bf618877744a8 3616e2d034a9f977cca6ba3524a8f3276d713e90 be0c03a36c007ec12697b503ca941a2a4a28a3b3 37bd4eb33c482014c9b54c2c008e7c998d70fad6 de1e8ed3b84948fcacb3a1475ca7c7c82efc1e6e 5513adb7cdf95895710973d65f3281f5261a5f42 b0acfe1b263bace9bc50a2d92c2cc9f7f574dfa1 ea49e66a9dbdcf6c958fc9a9aa94542e3d8b1a3f; do
             if ! git cat-file -e "$ref^{commit}"; then
@@ -131,6 +133,7 @@ jobs:
       CARGO_PROFILE_DEV_OPT_LEVEL: '1'
       CARGO_INCREMENTAL: '0'
       RUST_MIN_STACK: '33554432'
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -142,7 +145,9 @@ jobs:
         run: |
           set -euo pipefail
           parent=b467f07a4c5829540d0877d44bd4091a75659b61
-          test "$(git rev-parse HEAD^)" = "$parent"
+          test "$(git rev-parse HEAD^)" = e13afcbad8f772849301301ba5589694c10d9c6d
+          test "$(git rev-parse HEAD~2)" = "$parent"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/qa-cartography-native-table-zoom-audit.yml
           test "$(git diff --name-only "$parent" HEAD)" = .github/workflows/qa-cartography-native-table-zoom-audit.yml
           q="$RUNNER_TEMP/mcz";mkdir "$q"
           git worktree add --detach "$q/mcd-source" "$parent"
@@ -179,6 +184,9 @@ jobs:
           cd jogo
           cargo test --locked --no-default-features --features qa-cartography-table-native-durable --lib mcd_actual_committed_reader -- --ignored --nocapture --test-threads=1 | tee "$q/mcd-actual-reader.log"
           grep -Fq 'MCD_ACTUAL_READER_OK a_b_exact=2 native_table_stock_exact=2 ordinary_body_exact=2 unchanged=2 old_mct_refused=2' "$q/mcd-actual-reader.log"
+          echo 'MCZ_MCD_DETACHED_POST_READER_STATUS_BEGIN'
+          git -C "$q/mcd-source" status --porcelain
+          echo 'MCZ_MCD_DETACHED_POST_READER_STATUS_END'
           test -z "$(git -C "$q/mcd-source" status --porcelain)"
           chmod a-w "$q/actual-b.mctd" "$q/actual-a.mctd" "$q/actual-a-marked.dvxl" "$q/actual-b-marked.dvxl" "$q/plain.dvxl"
           echo MCZ_ACTUAL_MCD_WITNESS_OK prior_exact=1 actual_save_title=1 cold_b=2 closed_plain_exact=1 b_sha=dd1fcf3d1862682b9df8195c2b69e6698d220d81884ea693cdaade3818427c67 immutable=1
