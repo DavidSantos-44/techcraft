@@ -111,9 +111,32 @@ def stage(work,release,author,examples,source,features):
         copy(REPO/"jogo/qa/approved-native-visual"/n,root/n)
     write(root/"atualizador.txt",b"off\n")
     for i,row in enumerate(ROWS):
-        d=plain(scratch/row["author"],True);plain(d/"mundos",True);world=plain(d/"mundos"/row["slug"],True)
+        d=plain(scratch/row["author"],True);worlds=plain(d/"mundos",True)
+        # The selected trap author deliberately produces two other signed
+        # native laboratory rooms with the existing storm/embedded
+        # features. Validate their exact source-owned layout, then LEAVE
+        # them in the isolated authors directory; never copy either room.
+        auxiliaries={}
+        if row["author"]=="qa_skeleton_trap_stage":
+            auxiliaries={
+                "cavalo-esqueleto-tempestade-natural":("Cavalo esqueleto - tempestade natural",b"TECHCRAFT SKELETON TRAP STORM ROOM 1\n"),
+                "flechas-parede-e-recuperacao":("Flechas - parede e recuperação",b"TECHCRAFT EMBEDDED ARROW ROOM 1\n"),
+            }
+        actual=sorted(p.name for p in worlds.iterdir())
+        expected=sorted([row["slug"],*auxiliaries])
+        print(f"COMPOSITE_PACKAGE_AUTHOR_LAYOUT author={row['author']} actual={actual} expected={expected}",flush=True)
+        assert actual==expected,(row["author"],actual,expected)
+        for slug,(name,sign) in auxiliaries.items():
+            aux=plain(worlds/slug,True)
+            layout=sorted(p.name for p in aux.iterdir())
+            print(f"COMPOSITE_PACKAGE_AUX_LAYOUT slug={slug} actual={layout}",flush=True)
+            assert layout==["meta.cfg","mundo.dvxl","skeleton-trap-cena.cfg"],(slug,layout)
+            assert meta(aux/"meta.cfg")=={"name":name,"seed":"956","mode":"survival"},slug
+            assert plain(aux/"skeleton-trap-cena.cfg").read_bytes()==sign,slug
+            raw=plain(aux/"mundo.dvxl");assert raw.stat().st_size>64,slug
+            print(f"COMPOSITE_PACKAGE_AUX_EXCLUDED slug={slug} sha256={sha(raw)} retained_only_in_scratch=1",flush=True)
+        world=plain(worlds/row["slug"],True)
         # Never copy a complete author tree: only exact room artifacts.
-        assert [p.name for p in (d/"mundos").iterdir()]==[row["slug"]]
         if row["author"]=="qa_general53_native_hut_clock_stage":
             assert set(x.name for x in world.iterdir())=={"meta.cfg","mundo.dvxl"}
             route=plain(d/"COORDENADAS.txt").read_text(encoding="utf-8")
