@@ -670,15 +670,57 @@ def cfg_value(root):
     assert len(rows)==1 and rows[0][1] in DIFFICULTIES
     return rows[0][1]
 
+def click_selected_settings_once(h,out,label):
+    # Native title_buttons_with_update: updater off, Settings index 2,
+    # top=.175, card_h=.125, gap=.042. Selected dominates hovered in
+    # push_button_styled, so a second hover color cannot prove this card.
+    # Prove selected green/gold after moving the actual OS pointer to
+    # the exact native center, and re-check pointer/window before input.
+    assert u.GetForegroundWindow()==h
+    clear=pause_pointer(h,.10,.40) # above all four native title cards
+    cy=(1-(.175-2*(.125+.042)-.125/2))/2
+    cursor=pause_pointer(h,.50,cy)
+    assert cursor!=clear
+    observe_title(h,out,label+"-settings-hover-target",2)
+    def verify_target():
+        rect=wintypes.RECT();origin=wintypes.POINT()
+        assert u.GetForegroundWindow()==h
+        assert u.GetClientRect(h,ctypes.byref(rect)) and u.ClientToScreen(h,ctypes.byref(origin))
+        w,height=rect.right-rect.left,rect.bottom-rect.top
+        assert cursor==(origin.x+int(w*.5),origin.y+int(height*cy)),"title target moved"
+        actual=wintypes.POINT()
+        assert u.GetCursorPos(ctypes.byref(actual)) and (actual.x,actual.y)==cursor
+        under=u.WindowFromPoint
+        under.argtypes=[wintypes.POINT];under.restype=wintypes.HWND
+        ancestor=u.GetAncestor
+        ancestor.argtypes=[wintypes.HWND,wintypes.UINT];ancestor.restype=wintypes.HWND
+        assert ancestor(under(actual),2)==h,"title pointer not over game window"
+    verify_target()
+    assert not u.GetAsyncKeyState(1)&0x8000,"left already held"
+    def emit(flags):
+        i=INPUT();i.type=0;i.union.mi=MOUSEINPUT(0,0,0,flags,0,0)
+        assert u.SendInput(1,ctypes.byref(i),ctypes.sizeof(i))==1
+    emit(2)
+    try:
+        time.sleep(.18)
+        verify_target()
+        assert u.GetAsyncKeyState(1)&0x8000,"OS left press not observed"
+    finally:emit(4)
+    time.sleep(.32)
+    verify_target()
+    assert not u.GetAsyncKeyState(1)&0x8000,"OS left release not observed"
+    print(f"SURV_PHYSICAL_SETTINGS_TITLE_CLICK_OK label={label} selected=2 native_center=1 one_click=1 async_down_up=1 foreground=1 cursor={cursor[0]},{cursor[1]}",flush=True)
+
 def set_difficulty(h,root,on,env,out,label,wanted):
     # Title index 2 = Settings in exact updater-off native menu.
     # Move deliberately one card at a time and verify observed selection.
     observe_title(h,out,label+"-before-settings",0)
     key(h,40);observe_title(h,out,label+"-settings-card-1",1)
     key(h,40);observe_title(h,out,label+"-settings-card-2",2)
-    key(h,13)
+    click_selected_settings_once(h,out,label)
     current=cfg_value(root)
     settings_observe(h,on,env,out,label+"-initial",0,current)
+    print(f"SURV_PHYSICAL_SETTINGS_TITLE_ARRIVAL_OK label={label} row=0 native_glyph=1 after_one_click=1",flush=True)
     for row in range(1,10):
         key(h,40)
         if row in (4,9):settings_observe(h,on,env,out,f"{label}-row-{row}",row,current)

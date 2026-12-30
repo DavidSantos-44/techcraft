@@ -37,11 +37,13 @@ jobs:
           r2="731f62dfb34a6a458153e6bf6627d3eb6d998e50"
           physical_r1="db0155a18b4d9bd6c4486db3ee565ceb07d70145"
           physical_r2="03994d720fe151abff288f33a3efb7459c6b55b9"
-          assert git("rev-parse","HEAD^").decode().strip()==physical_r2
+          physical_r3="8a80a67383f47d966f752b22861ee5bb37b78092"
+          assert git("rev-parse","HEAD^").decode().strip()==physical_r3
+          assert git("rev-parse",physical_r3+"^").decode().strip()==physical_r2
           assert git("rev-parse",physical_r2+"^").decode().strip()==physical_r1
           assert git("rev-parse",physical_r1+"^").decode().strip()==parent
           assert git("rev-parse",parent+"^").decode().strip()==r2
-          delta=set(git("diff","--name-only",physical_r2,"HEAD").decode().splitlines())
+          delta=set(git("diff","--name-only",physical_r3,"HEAD").decode().splitlines())
           assert delta=={".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml","qa-trabalho/integracao/ordinary_survival_physical_windows.py"},delta
           paths=set(git("diff","--name-only",parent,"HEAD").decode().splitlines())
           assert paths=={
@@ -60,12 +62,13 @@ jobs:
           new_end=b"\n      - name: Build actual optimized release and native read-only foreground witnesses"
           assert old[old.index(start):old.index(old_end)]==new[new.index(start):new.index(new_end)]
           p="qa-trabalho/integracao/ordinary_survival_physical_windows.py"
-          old_py=git("show",physical_r1+":"+p);r2_py=git("show",physical_r2+":"+p);new_py=git("show","HEAD:"+p)
+          old_py=git("show",physical_r1+":"+p);r2_py=git("show",physical_r2+":"+p);r3_py=git("show",physical_r3+":"+p);new_py=git("show","HEAD:"+p)
           key_start=b"\ndef key(hwnd,vk):"
           key_end=b"\ndef wait(p,predicate,seconds=180):"
           assert old_py[:old_py.index(key_start)]==r2_py[:r2_py.index(key_start)]
           assert old_py[old_py.index(key_end):]==r2_py[r2_py.index(key_end):]
           key=r2_py[r2_py.index(key_start):r2_py.index(key_end)]
+          assert key==r3_py[r3_py.index(key_start):r3_py.index(key_end)]
           assert key==new_py[new_py.index(key_start):new_py.index(key_end)]
           assert b"arrows={37:0xe04b,38:0xe048,39:0xe04d,40:0xe050}" in key
           assert b"u.MapVirtualKeyW(extended,3)" in key and b"flags==9 and (flags|2)==11" in key
@@ -73,9 +76,10 @@ jobs:
           old_start=b"\ndef native_read(exe,args,env):"
           new_start=b"\ndef native_args(args):"
           end=b"\nUI_CACHE={}"
-          assert r2_py[:r2_py.index(old_start)]==new_py[:new_py.index(new_start)]
-          assert r2_py[r2_py.index(end):]==new_py[new_py.index(end):]
-          fragment=new_py[new_py.index(new_start):new_py.index(end)]
+          assert r2_py[:r2_py.index(old_start)]==r3_py[:r3_py.index(new_start)]
+          assert r2_py[r2_py.index(end):]==r3_py[r3_py.index(end):]
+          fragment=r3_py[r3_py.index(new_start):r3_py.index(end)]
+          assert fragment==new_py[new_py.index(new_start):new_py.index(end)]
           assert b"normalized=[str(x) for x in args]" in fragment
           assert b"assert not any(x.startswith(\"--\") for x in normalized)" in fragment
           assert b"normalized=native_args(args)" in fragment and b"[str(exe),*normalized]" in fragment
@@ -143,6 +147,26 @@ jobs:
               assert len(calls)==n+1
           print("SURV_PHYSICAL_R3_NATIVE_ARGS_SCOPE_OK only_converter_and_call_changed=1 integer_dims=1 path=1 forbidden_actual_prefix_refusals=2 validated_subprocess_vector=1 exact_r2_arrow=1")
           print(f"SURV_PHYSICAL_R3_NATIVE_UI_INFO_POLICY_OK exact_positive=1 empty_other_mode=1 strict_refusals={len(refusals)}")
+          # R3 actual screenshot stayed on Title selected Settings after
+          # a real Enter press; no glyph classifier or other Enter changed.
+          old_start=b"\ndef set_difficulty(h,root,on,env,out,label,wanted):"
+          new_start=b"\ndef click_selected_settings_once(h,out,label):"
+          end=b"\ndef native_order(root,on,env,out,label):"
+          assert r3_py[:r3_py.index(old_start)]==new_py[:new_py.index(new_start)]
+          assert r3_py[r3_py.index(end):]==new_py[new_py.index(end):]
+          helper=new_py[new_py.index(new_start):new_py.index(old_start)]
+          assert helper.count(b"emit(2)")==helper.count(b"emit(4)")==1
+          assert b'cursor=pause_pointer(h,.50,cy)' in helper
+          assert b'observe_title(h,out,label+"-settings-hover-target",2)' in helper
+          assert b'ancestor(under(actual),2)==h' in helper
+          assert b'assert u.GetAsyncKeyState(1)&0x8000' in helper
+          assert b'assert not u.GetAsyncKeyState(1)&0x8000' in helper
+          old_set=r3_py[r3_py.index(old_start):r3_py.index(end)]
+          old_entry=b'    key(h,13)\n    current=cfg_value(root)\n    settings_observe(h,on,env,out,label+"-initial",0,current)\n'
+          new_entry=b'    click_selected_settings_once(h,out,label)\n    current=cfg_value(root)\n    settings_observe(h,on,env,out,label+"-initial",0,current)\n    print(f"SURV_PHYSICAL_SETTINGS_TITLE_ARRIVAL_OK label={label} row=0 native_glyph=1 after_one_click=1",flush=True)\n'
+          assert old_set.count(old_entry)==1
+          assert old_set.replace(old_entry,new_entry)==new_py[new_py.index(old_start):new_py.index(end)]
+          print("SURV_PHYSICAL_R4_SETTINGS_CLICK_SCOPE_OK exact_r3_parent=1 one_click_helper=1 title_settings_only=1 exact_other_enter_and_classifier=1")
           print("SURV_PHYSICAL_INITIAL_SCOPE_OK exact_native_preflight_parent=1 only_five_new_harness_paths=1 production_and_author_unchanged=1")
           PY
           python -m py_compile qa-trabalho/integracao/ordinary_survival_physical_windows.py
@@ -373,6 +397,8 @@ jobs:
           grep -Fq "SURV_PHYSICAL_INITIAL_FINAL_OK actual_same_app_six=6 actual_cold_six=6 out_of_order_reset_normal=1 readers_each=2 pristine_exact=1 no_full_gameplay_package_claim=1" "$RUNNER_TEMP/surv-physical-initial.log"
           grep -Fq "SURV_PHYSICAL_OUT_OF_ORDER_OK peaceful_exit_relaunch=1 visible_reset_normal=1 actual_normal_starvation_save=1" "$RUNNER_TEMP/surv-physical-initial.log"
           test "$(grep -c 'SURV_PHYSICAL_SAVE_OK slug=' "$RUNNER_TEMP/surv-physical-initial.log")" = 13
+          test "$(grep -c '^SURV_PHYSICAL_SETTINGS_TITLE_CLICK_OK .*selected=2 native_center=1 one_click=1 async_down_up=1 foreground=1' "$RUNNER_TEMP/surv-physical-initial.log")" = 15
+          test "$(grep -c '^SURV_PHYSICAL_SETTINGS_TITLE_ARRIVAL_OK .*row=0 native_glyph=1 after_one_click=1' "$RUNNER_TEMP/surv-physical-initial.log")" = 15
           for pair in 37:e04b 39:e04d 40:e050; do
             vk="${pair%:*}"; scan="${pair#*:}"
             grep -Eq "SURV_PHYSICAL_ARROW_MAPPING vk=$vk .*extended=$scan reverse=$vk" "$RUNNER_TEMP/surv-physical-initial.log"
