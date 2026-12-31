@@ -29362,3 +29362,307 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(all(test,feature="visual-tartaruga-astra",feature="visual-allay-astra",feature="visual-axolotl-astra",feature="visual-lula-astra",feature="visual-sapo-astra",feature="visual-golfinho-astra",feature="visual-abelha-astra",feature="visual-raposa-astra",feature="visual-urso-polar-astra",feature="visual-coelho-astra"))]
 mod approved_visual_186_198;
+
+
+// BEGIN ordinary cactus drop diagnostic (test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_cactus_drop_diagnostic{
+    use super::*;
+    use crate::{block::{AIR,CACTUS,SAND,BlockId},item::{ITEM_STONE,ITEM_NETHERITE_INGOT,ITEM_TORCH,ItemId},math::Aabb,shell::Difficulty};
+    use std::{collections::BTreeMap,fs,path::PathBuf};
+    const FEET:Vec3=Vec3{x:4.5,y:245.,z:8.5};
+    const DT:f32=0.05;
+    const TARGET:IVec3=IVec3{x:6,y:245,z:8};
+    const OFFSET:IVec3=IVec3{x:6,y:245,z:10};
+
+    fn fixture(site:IVec3,block:BlockId,item:ItemId)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        // Flat safe platform in a resident chunk, with two identical sand
+        // supports in EVERY case. Cacti have air on all four sides and
+        // above; only the two column cells differ between cases.
+        for x in 2..=13{for z in 3..=13{for y in 238..=250{
+            let p=IVec3::new(x,y,z);
+            let id=if y==244&&x==6&&(z==8||z==10){SAND}
+                else if y<=244{STONE}
+                else if x==site.x&&z==site.z&&(y==site.y||y==site.y+1){block}
+                else{AIR};
+            a.world.set_block_quiet(p,id);
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        assert_fixture(&a.world,site,block);
+        a.player=Player::new(FEET);a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=0.;
+        a.spawn=FEET;a.world_spawn=FEET;a.fall_peak_y=FEET.y;a.was_on_ground=true;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,item,3));
+        a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_TORCH,2));
+        a.settings.difficulty=Difficulty::Normal;
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.keys.clear();
+        a.eco=None;a.eco_texto=None;a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();
+        assert!(a.current_world.is_none()&&!a.ui_open);
+        assert!(a.world.is_resident(FEET.block_pos()));
+        assert!(a.player.look_dir().x>0.999);
+        a
+    }
+    fn cells(site:IVec3)->[IVec3;2]{[site,IVec3::new(site.x,site.y+1,site.z)]}
+    fn assert_fixture(w:&World,site:IVec3,block:BlockId){
+        for p in [TARGET,OFFSET]{
+            let sand=IVec3::new(p.x,p.y-1,p.z);
+            assert!(w.is_resident(sand));assert_eq!(w.get_block(sand),SAND);
+            for cell in cells(p){
+                assert!(w.is_resident(cell));assert_eq!(w.get_block(cell),if p==site{block}else{AIR});
+                for (dx,dz) in [(-1,0),(1,0),(0,-1),(0,1)]{
+                    let n=IVec3::new(cell.x+dx,cell.y,cell.z+dz);
+                    assert!(w.is_resident(n));assert_eq!(w.get_block(n),AIR);
+                }
+                let id=w.get_block(cell);
+                let cubes=w.collision_boxes(cell);
+                let x=cell.x as f32;let y=cell.y as f32;let z=cell.z as f32;
+                if id==CACTUS{
+                    // Exact actual collision shape, not the taller visual
+                    // shape or the player's unit-cell contact predicate.
+                    assert_eq!(cubes,vec![Aabb{min:Vec3::new(x+0.0625,y,z+0.0625),max:Vec3::new(x+0.9375,y+0.9375,z+0.9375)}]);
+                }else if id==STONE{
+                    assert_eq!(cubes,vec![Aabb{min:Vec3::new(x,y,z),max:Vec3::new(x+1.,y+1.,z+1.)}]);
+                }else{assert!(cubes.is_empty());}
+            }
+            assert_eq!(w.get_block(IVec3::new(p.x,p.y+2,p.z)),AIR);
+        }
+    }
+    fn witness_fields(d:DroppedItem)->[u32;8]{
+        [d.pos.x.to_bits(),d.pos.y.to_bits(),d.pos.z.to_bits(),d.vel.x.to_bits(),d.vel.y.to_bits(),d.vel.z.to_bits(),d.age.to_bits(),d.pickup_delay.to_bits()]
+    }
+    // Use the existing 0.15 collision-query half extent (drops.rs uses it
+    // horizontally in flow, and vertically even without flow). Evaluate
+    // positive *volume* from the actual persisted center, independently
+    // of the engine's native non-flow collision_top selection. No padding.
+    fn volume(pos:Vec3,b:Aabb)->f64{
+        let interval=|c:f32,lo:f32,hi:f32|{
+            let a=(c-0.15)as f64;let z=(c+0.15)as f64;
+            ((hi as f64).min(z)-(lo as f64).max(a)).max(0.)
+        };
+        interval(pos.x,b.min.x,b.max.x)*interval(pos.y,b.min.y,b.max.y)*interval(pos.z,b.min.z,b.max.z)
+    }
+    fn contacts(w:&World,site:IVec3,block:BlockId,d:DroppedItem)->(f64,f64){
+        if block==AIR{return (0.,0.);}
+        let mut unit=0.;let mut shape=0.;
+        for p in cells(site){
+            assert_eq!(w.get_block(p),block);
+            unit+=volume(d.pos,Aabb::block(p));
+            for b in w.collision_boxes(p){shape+=volume(d.pos,b);}
+        }
+        (unit,shape)
+    }
+
+    #[test]
+    fn ordinary_cactus_drop_diagnostic_native(){
+        let root=PathBuf::from(std::env::var_os("TC_CACTUS_DROP_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        fs::write(root.join("cactus-drop-disposable.txt"),b"TECHCRAFT CACTUS DROP DISPOSABLE 1\n").unwrap();
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let prev=std::env::current_dir().unwrap();std::env::set_current_dir(&root).unwrap();let _cwd=Cwd(prev);
+        let mut traces=BTreeMap::new();
+        for (name,site,block,item) in [
+            ("stone-cactus",TARGET,CACTUS,ITEM_STONE),("ingot-cactus",TARGET,CACTUS,ITEM_NETHERITE_INGOT),
+            ("stone-column",TARGET,STONE,ITEM_STONE),("ingot-column",TARGET,STONE,ITEM_NETHERITE_INGOT),
+            ("stone-near",OFFSET,CACTUS,ITEM_STONE),("stone-bare",OFFSET,AIR,ITEM_STONE),
+        ]{
+            let mut a=fixture(site,block,item);
+            let entry=crate::shell::create_world_entry(&root.join("mundos"),name,197,GameMode::Survival.name()).unwrap();
+            assert!(!entry.slug.starts_with("qa-"));a.current_world=Some(entry.clone());
+            let mut expected=a.survival.inventory.clone();expected.slots[0].as_mut().unwrap().count=2;
+            // Real ordinary Q command from native key dispatch, no injected
+            // drop, no OS/window activation claim.
+            a.drop_key();assert_eq!(a.survival.inventory,expected);
+            assert_eq!(a.drops.len(),1);let born=a.drops[0];
+            assert_eq!(born.stack,ItemStack::new(&a.items,item,1));
+            assert_eq!(born.age,0.);assert_eq!(born.pickup_delay,1.);
+            assert_eq!(born.pos,a.player.eye()+a.player.look_dir()*0.5);
+            assert_eq!(born.vel,Vec3::new(a.player.look_dir().x*4.,1.5,a.player.look_dir().z*4.));
+            let mut trace=vec![witness_fields(born)];
+            let mut first_cell=None;let mut first_shape=None;let mut shape_frames=0;let mut settled_shape_frames=0;let mut first_rest=None;
+            for frame in 1..=120{
+                let before=a.drops[0];
+                // Actual ordinary native scheduler and update_drops,
+                // never call a test-only movement/predicate to move a row.
+                a.update(DT);
+                assert_eq!(a.screen,ShellScreen::Playing);
+                assert_eq!(a.survival.inventory,expected);
+                assert_eq!(a.survival.health,20.);assert_eq!(a.player.pos,FEET);
+                assert!(!a.player.touches_cactus(&a.world));
+                assert_eq!(a.drops.len(),1,"native row disappeared frame {frame} {name}");
+                let d=a.drops[0];assert_eq!(d.stack,born.stack);
+                assert!([d.pos.x,d.pos.y,d.pos.z,d.vel.x,d.vel.y,d.vel.z].iter().all(|n|n.is_finite()));
+                assert!(a.world.is_resident(d.pos.block_pos()));
+                assert_eq!(crate::fluid::water_contact_body(&a.world,d.pos-Vec3::new(0.,0.15,0.),0.125,0.25),Vec3::ZERO);
+                let (unit,shape)=contacts(&a.world,site,block,d);
+                if unit>0.&&first_cell.is_none(){first_cell=Some(frame);}
+                if shape>0.{
+                    if first_shape.is_none(){first_shape=Some(frame);}
+                    shape_frames+=1;
+                    if d.vel==Vec3::ZERO{settled_shape_frames+=1;}
+                }
+                if d.vel==Vec3::ZERO&&first_rest.is_none(){
+                    // Independent check of the real non-flow top snap:
+                    // reconstruct its *proposal* from the preceding
+                    // native row, then require the observed x/z, top,
+                    // velocity and collision cell to match the engine.
+                    let vy=(before.vel.y-18.*DT).max(-30.);
+                    let proposal=Vec3::new(before.pos.x+before.vel.x*DT,before.pos.y+vy*DT,before.pos.z+before.vel.z*DT);
+                    assert!(vy<=0.);
+                    let below=(proposal-Vec3::new(0.,0.15,0.)).block_pos();
+                    let contact_column=site==TARGET;
+                    let expected_cell=if contact_column{TARGET}else{IVec3::new(TARGET.x,TARGET.y-1,TARGET.z)};
+                    assert_eq!(below,expected_cell);
+                    assert_eq!(a.world.get_block(below),if contact_column{block}else{SAND});
+                    let top=a.world.collision_top(below).expect("actual solid top");
+                    assert_eq!(top,if block==CACTUS&&contact_column{245.9375}else if contact_column{246.}else{245.});
+                    assert_eq!(d.pos,Vec3::new(proposal.x,top+0.15,proposal.z));
+                    assert_eq!(d.pos.y-0.15,top);
+                    assert!(proposal.y<d.pos.y);
+                    // X/Z overlap the actual top footprint, not just a
+                    // column-index match. AABB face-touch has zero volume
+                    // on that lower shape; do not call it penetration.
+                    let b=a.world.collision_boxes(below)[0];
+                    assert!(d.pos.x+0.15>b.min.x&&d.pos.x-0.15<b.max.x&&d.pos.z+0.15>b.min.z&&d.pos.z-0.15<b.max.z);
+                    assert_eq!(volume(d.pos,b),0.);
+                    println!("CACTUS_DROP_NATIVE_TOP_SNAP case={name} frame={frame} cell={below:?} proposal={proposal:?} actual={:?} top={top} exact_lower_face=1 actual_row=1",d.pos);
+                    first_rest=Some(frame);
+                }
+                if frame==120{assert!(d.age>5.9&&d.age<6.1);}
+                trace.push(witness_fields(d));
+            }
+            let d=a.drops[0];let rest=first_rest.expect("actual native top snap");
+            let contact_column=site==TARGET;
+            assert_eq!(d.vel,Vec3::ZERO);
+            if contact_column{
+                assert!(first_cell.is_some()&&first_shape.is_some(),"actual contacted column shape must have positive volume {name}");
+                assert!(shape_frames>=60&&settled_shape_frames>=60,"actual repeated positive shape volume {name}");
+                let upper=cells(site)[1];let ub=a.world.collision_boxes(upper);
+                assert_eq!(ub.len(),1);
+                assert!(volume(d.pos,ub[0])>0.,"actual stationary center must overlap the upper native shape");
+                assert_eq!(d.pos.block_pos(),upper);
+            }else{
+                assert_eq!((first_cell,first_shape,shape_frames,settled_shape_frames),(None,None,0,0));
+                assert!((d.pos.y-245.15).abs()<0.001);
+                // Near cactus is genuinely present but clear of the path.
+                if block==CACTUS{assert!(d.pos.z+0.15<site.z as f32);}
+            }
+            assert_fixture(&a.world,site,block);
+            assert!((d.pos-a.player.pos-Vec3::new(0.,0.9,0.)).length()>crate::drops::PICKUP_RADIUS);
+            let (unit,shape)=contacts(&a.world,site,block,d);
+            println!("CACTUS_DROP_NATIVE_OBSERVED case={name} item={} first_cell={first_cell:?} first_shape={first_shape:?} first_rest={rest} shape_frames={shape_frames} settled_shape_frames={settled_shape_frames} final_pos={:?} final_unit_volume={unit} final_shape_volume={shape} age={} actual_q_debit=1 actual_app_frames=120 row_retained=1 shape_computed_not_callback=1",item.0,d.pos,d.age);
+            let measured=trace.iter().map(|f|f.iter().map(|n|format!("{n:08x}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
+            fs::write(root.join(format!("{name}-trace.txt")),measured.as_bytes()).unwrap();
+            assert!(traces.insert(name,trace).is_none());
+            a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            let raw=fs::read(&entry.save_path).unwrap();fs::write(root.join(format!("{name}.dvxl")),&raw).unwrap();
+            let g=save::game_from_bytes(&raw).unwrap();
+            assert_eq!(g.world.drop_records(),&[d]);assert_fixture(&g.world,site,block);
+            assert_eq!(contacts(&g.world,site,block,d),(unit,shape));
+            let p=g.player.unwrap();assert_eq!(p.pos,FEET);assert_eq!(p.survival.inventory,expected);
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.settings.difficulty=Difficulty::Normal;cold.current_world=Some(entry.clone());
+            cold.load_save_from(&entry.save_path).unwrap();cold.screen=ShellScreen::Playing;
+            assert_eq!(cold.drops,vec![d]);assert_eq!(cold.survival.inventory,expected);
+            assert_fixture(&cold.world,site,block);
+            assert_eq!(contacts(&cold.world,site,block,d),(unit,shape));assert!(!cold.keys.contains(&KeyCode::KeyQ));
+            cold.update(DT);assert_eq!(cold.drops.len(),1);assert_eq!(cold.drops[0].stack,d.stack);
+            assert_eq!(cold.drops[0].pos,d.pos);assert_eq!(cold.drops[0].vel,d.vel);
+            assert_eq!(cold.drops[0].age,d.age+DT);
+            assert_eq!(contacts(&cold.world,site,block,cold.drops[0]),(unit,shape));
+            assert_eq!(cold.survival.inventory,expected);assert_eq!(fs::read(&entry.save_path).unwrap(),raw);
+            println!("CACTUS_DROP_NATIVE_COLD_OK case={name} actual_save_title=1 exact_row_stock=1 cold_contact=1 cold_frame=1 no_replay=1 raw_unchanged=1");
+        }
+        assert_eq!(traces["stone-cactus"],traces["ingot-cactus"]);
+        assert_eq!(traces["stone-column"],traces["ingot-column"]);
+        assert_eq!(traces["stone-near"],traces["stone-bare"]);
+        assert_ne!(traces["stone-cactus"],traces["stone-column"]);
+        assert_ne!(traces["stone-cactus"],traces["stone-near"]);
+        println!("CACTUS_DROP_NATIVE_MATCHED_CONTROLS_OK item_pair_cactus=121 item_pair_stone=121 near_bare=121 different_collision_shape=1");
+    }
+}
+// END ordinary cactus drop diagnostic.
+
+
+// BEGIN ordinary cactus drop exact previous reader (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn ordinary_cactus_drop_previous_reader(){
+    use crate::{block::{AIR,CACTUS,SAND},item::{ITEM_STONE,ITEM_NETHERITE_INGOT,ITEM_TORCH},math::Aabb};
+    use std::{collections::BTreeMap,fs,path::PathBuf};
+    const CONTACT:IVec3=IVec3{x:6,y:245,z:8};const NEAR:IVec3=IVec3{x:6,y:245,z:10};
+    let root=PathBuf::from(std::env::var_os("TC_CACTUS_DROP_ROOT").expect("explicit witness"));
+    assert_eq!(fs::read(root.join("cactus-drop-disposable.txt")).unwrap(),b"TECHCRAFT CACTUS DROP DISPOSABLE 1\n");
+    let items=ItemRegistry::new();let mut traces=BTreeMap::new();
+    for (name,site,block,item) in [
+        ("stone-cactus",CONTACT,CACTUS,ITEM_STONE),("ingot-cactus",CONTACT,CACTUS,ITEM_NETHERITE_INGOT),
+        ("stone-column",CONTACT,STONE,ITEM_STONE),("ingot-column",CONTACT,STONE,ITEM_NETHERITE_INGOT),
+        ("stone-near",NEAR,CACTUS,ITEM_STONE),("stone-bare",NEAR,AIR,ITEM_STONE),
+    ]{
+        let path=root.join(format!("{name}.dvxl"));let raw=fs::read(&path).unwrap();let g=save::game_from_bytes(&raw).unwrap();
+        let trace=fs::read_to_string(root.join(format!("{name}-trace.txt"))).unwrap();
+        let bits=trace.lines().map(|l|{
+            let r=l.split_whitespace().map(|s|u32::from_str_radix(s,16).unwrap()).collect::<Vec<_>>();
+            assert_eq!(r.len(),8);r
+        }).collect::<Vec<_>>();
+        assert_eq!(bits.len(),121);
+        assert_eq!(g.world.drop_records().len(),1);
+        let d=g.world.drop_records()[0];assert_eq!(d.stack,ItemStack::new(&items,item,1));
+        let got=[d.pos.x.to_bits(),d.pos.y.to_bits(),d.pos.z.to_bits(),d.vel.x.to_bits(),d.vel.y.to_bits(),d.vel.z.to_bits(),d.age.to_bits(),d.pickup_delay.to_bits()];
+        assert_eq!(got.as_slice(),bits.last().unwrap().as_slice());
+        assert_eq!(d.vel,Vec3::ZERO);
+        assert_eq!(g.world.get_block(IVec3::new(site.x,site.y-1,site.z)),SAND);
+        assert_eq!(g.world.get_block(site),block);
+        let upper=IVec3::new(site.x,site.y+1,site.z);assert_eq!(g.world.get_block(upper),block);
+        // Independently decode the actual position and the existing drop
+        // half extent, with strict intervals. Do not invoke any candidate
+        // module or a cactus callback.
+        let body=Aabb{min:d.pos-Vec3::new(0.15,0.15,0.15),max:d.pos+Vec3::new(0.15,0.15,0.15)};
+        let top=g.world.collision_boxes(upper);
+        if site==CONTACT{
+            assert_eq!(top.len(),1);assert!(body.intersects(top[0]));
+            assert_eq!(d.pos.block_pos(),upper);
+            let lower_top=g.world.collision_top(site).unwrap();assert_eq!(body.min.y,lower_top);
+            assert!(!body.intersects(g.world.collision_boxes(site)[0]));
+        }else{
+            assert!(top.iter().all(|b|!body.intersects(*b)));
+            if block==CACTUS{assert!(!body.intersects(Aabb::block(site))&&!body.intersects(Aabb::block(upper)));}
+        }
+        // Independently check the last sixty actual decoded frames, not
+        // a repeated fixture pose. Native shape overlap survives in all
+        // sixty retained stationary rows of the two contact columns.
+        for frame in &bits[bits.len()-60..]{
+            assert_eq!(&frame[0..6],&got[0..6]);
+            let pos=Vec3::new(f32::from_bits(frame[0]),f32::from_bits(frame[1]),f32::from_bits(frame[2]));
+            let b=Aabb{min:pos-Vec3::new(0.15,0.15,0.15),max:pos+Vec3::new(0.15,0.15,0.15)};
+            assert_eq!(top.iter().any(|shape|b.intersects(*shape)),site==CONTACT);
+            if site!=CONTACT{assert!(!b.intersects(Aabb::block(site))&&!b.intersects(Aabb::block(upper)));}
+        }
+        for pos in [CONTACT,NEAR]{
+            assert_eq!(g.world.get_block(IVec3::new(pos.x,pos.y-1,pos.z)),SAND);
+            for y in pos.y..=pos.y+1{
+                assert_eq!(g.world.get_block(IVec3::new(pos.x,y,pos.z)),if pos==site{block}else{AIR});
+                for (dx,dz) in [(-1,0),(1,0),(0,-1),(0,1)]{
+                    assert_eq!(g.world.get_block(IVec3::new(pos.x+dx,y,pos.z+dz)),AIR);
+                }
+            }
+            assert_eq!(g.world.get_block(IVec3::new(pos.x,pos.y+2,pos.z)),AIR);
+        }
+        let p=g.player.unwrap();assert_eq!(p.pos,Vec3::new(4.5,245.,8.5));
+        let mut expected=SurvivalState::new().inventory;
+        expected.slots[0]=Some(ItemStack::new(&items,item,2));
+        expected.slots[1]=Some(ItemStack::new(&items,ITEM_TORCH,2));
+        assert_eq!(p.survival.mode,GameMode::Survival);
+        assert_eq!(p.survival.inventory,expected);
+        assert_eq!(fs::read(&path).unwrap(),raw);
+        assert!(traces.insert(name,trace).is_none());
+    }
+    assert_eq!(traces["stone-cactus"],traces["ingot-cactus"]);
+    assert_eq!(traces["stone-column"],traces["ingot-column"]);
+    assert_eq!(traces["stone-near"],traces["stone-bare"]);
+    println!("CACTUS_DROP_NATIVE_PREVIOUS_READER_OK actual_archives=6 exact_native_rows=6 stock_exact=6 final_geometry_exact=6 raw_unchanged=6");
+}
+// END ordinary cactus drop exact previous reader.
