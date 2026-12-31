@@ -1,0 +1,211 @@
+name: Ordinary llama negative melee correction
+on:
+  push:
+    branches: ['dot/qa-ordinary-llama-melee-fix']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  correction:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Linux native build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-llama-melee-fix
+      - name: Exact production one-line scope against diagnostic parent
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 21b0b5463acc1480dd77de5306f8d50bee792bf3
+          test "$(git rev-parse HEAD^^)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          python - <<'PY'
+          import subprocess
+          def git(*args):return subprocess.check_output(["git",*args])
+          p="jogo/src/render/aldeia.rs"
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={p,".github/workflows/qa-ordinary-llama-melee-fix.yml","docs/QA-ORDINARY-LLAMA-MELEE-FIX.md"}
+          old=git("show","HEAD^:"+p);new=git("show","HEAD:"+p)
+          oldmark=b"\n\n// BEGIN ordinary llama negative melee diagnostic (test only)."
+          newmark=b"\n\n// BEGIN ordinary llama negative melee correction (test only)."
+          assert old.count(oldmark)==new.count(newmark)==1
+          oldbody=old.split(oldmark,1)[0];newbody=new.split(newmark,1)[0]
+          prior=b"        l.vida -= dano;\n";fixed=b"        l.vida -= if dano < 0. { 0. } else { dano };\n"
+          assert oldbody.count(prior)==1
+          assert newbody==oldbody.replace(prior,fixed)
+          assert b"#[cfg(test)]\nmod ordinary_llama_melee_correction" in new[len(newbody):]
+          assert b"#[cfg(test)]\n#[test]\nfn ordinary_llama_melee_corrected_reader" in new[len(newbody):]
+          assert git("rev-parse","HEAD^:"+p).strip()==b"cbfc3ceb52abffd2909ec3810ad532eae7c44725"
+          assert git("rev-parse","HEAD^^:"+p).strip()==b"3cd8a2fb3abc586115fc47addcc5f5c591028614"
+          assert git("rev-parse","HEAD:.github/workflows/qa-ordinary-llama-melee-diagnostic.yml").strip()==b"b9594d0d346f2512bc7fdc291dbae987f60614e5"
+          assert git("rev-parse","HEAD:docs/QA-ORDINARY-LLAMA-MELEE-DIAGNOSTIC.md").strip()==b"5192dcd0f897a88856d9e563fa4f6bc069ef7799"
+          exact={
+              "jogo/Cargo.toml":"1b4b23f1f19d5fe1418e8cfebce9551c60d24a9b",
+              "jogo/src/render/mod.rs":"33c16a7e5950ce3b7e64eb9aad9d066ec1d34c45",
+              "jogo/src/alchemy.rs":"99fc92f34ddc82206be2def63c1e7753700311f2",
+              "jogo/src/item.rs":"3ff7e6ada755e0e496c36317d775c3c0ace4f500",
+              "jogo/src/aldeia_zumbi.rs":"915b0ad6724e34fa9b8de0fbf8b32a0700ff836b",
+              "jogo/src/save.rs":"4c51d10710c3f0dfd4df94e8e9cc66160a149f54",
+              "jogo/src/save/aldeia.rs":"c336590236932e271740979e0c3f273fcf5ffa47",
+              "jogo/src/survival.rs":"ecdd29c90ec3683112c35f63227b256f9e2c7da2"}
+          for path,sha in exact.items():assert git("rev-parse","HEAD:"+path).strip().decode()==sha
+          print("LLAMA_MELEE_FIX_SCOPE_OK one_production_line=1 prior_tests_unchanged=1 exact_other_runtime_sources=8")
+          PY
+      - name: Reproduce actual unchanged diagnostic on detached exact parent
+        run: |
+          set -euo pipefail
+          previous="$RUNNER_TEMP/llama-melee-baseline-tree"
+          git worktree add --detach "$previous" 21b0b5463acc1480dd77de5306f8d50bee792bf3
+          test "$(git -C "$previous" rev-parse HEAD)" = 21b0b5463acc1480dd77de5306f8d50bee792bf3
+          export TC_LLAMA_MELEE_ROOT="$RUNNER_TEMP/llama-melee-baseline"
+          (cd "$previous/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::aldeia::ordinary_llama_melee_diagnostic::ordinary_llama_melee_native_observed -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/llama-melee-baseline.log"
+          test "$(grep -c 'LLAMA_MELEE_NATIVE_OBSERVED case=' "$RUNNER_TEMP/llama-melee-baseline.log")" = 8
+          test "$(grep -c 'LLAMA_MELEE_NATIVE_COOLDOWN_OK case=' "$RUNNER_TEMP/llama-melee-baseline.log")" = 8
+          test "$(grep -c 'LLAMA_MELEE_NATIVE_COLD_OK case=' "$RUNNER_TEMP/llama-melee-baseline.log")" = 8
+          grep -Fq 'LLAMA_MELEE_NATIVE_FULL_SAVE_REFUSED case=normal-full-negative live_above_max=1 prior_bytes_exact=1' "$RUNNER_TEMP/llama-melee-baseline.log"
+          (cd "$previous/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::aldeia::ordinary_llama_melee_previous_reader -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/llama-melee-baseline-reader.log"
+          grep -Fq 'LLAMA_MELEE_NATIVE_PREVIOUS_READER_OK initial_archives=8 final_archives=8 valid_changed=7 full_refusal=1 stock_hp_effect_food_exact=1 native_raw_unchanged=8' "$RUNNER_TEMP/llama-melee-baseline-reader.log"
+      - name: Actual native corrected held-left and eight SaveTitle cold reopens
+        run: |
+          set -euo pipefail
+          export TC_LLAMA_MELEE_ROOT="$RUNNER_TEMP/llama-melee-native"
+          export TC_LLAMA_MELEE_BASELINE_ROOT="$RUNNER_TEMP/llama-melee-baseline"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::aldeia::ordinary_llama_melee_correction::ordinary_llama_melee_native_corrected -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/llama-melee-native.log"
+          test "$(grep -c 'LLAMA_MELEE_NATIVE_OBSERVED case=' "$RUNNER_TEMP/llama-melee-native.log")" = 8
+          test "$(grep -c 'LLAMA_MELEE_NATIVE_COOLDOWN_OK case=' "$RUNNER_TEMP/llama-melee-native.log")" = 8
+          test "$(grep -c 'LLAMA_MELEE_FIX_SAVE_OK case=' "$RUNNER_TEMP/llama-melee-native.log")" = 8
+          test "$(grep -c 'LLAMA_MELEE_NATIVE_COLD_OK case=' "$RUNNER_TEMP/llama-melee-native.log")" = 8
+          for name in normal-bare-negative normal-wood-negative normal-wood-zero normal-wood-positive peaceful-bare-negative peaceful-wood-zero peaceful-wood-positive normal-full-negative; do
+            grep -Fq "LLAMA_MELEE_FIX_SAVE_OK case=$name actual_save_title=1 archive_changed=1" "$RUNNER_TEMP/llama-melee-native.log"
+            grep -Fq "LLAMA_MELEE_NATIVE_COLD_OK case=$name refused=0 native_archive_and_next_frame_exact=1 no_replay=1 raw_unchanged=1" "$RUNNER_TEMP/llama-melee-native.log"
+          done
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::aldeia::ordinary_llama_melee_corrected_reader -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/llama-melee-current-reader.log"
+          grep -Fq 'LLAMA_MELEE_FIX_READER_OK initial_archives=8 final_archives=8 valid_changed=8 full_save=1 stock_hp_effect_food_exact=1 native_raw_unchanged=8' "$RUNNER_TEMP/llama-melee-current-reader.log"
+          grep -Fq 'LLAMA_MELEE_FIX_PAIRED_NATIVE_OK exact_player_initial=8 exact_player_final=7 exact_carrier_initial=8 exact_carrier_final_unaffected=4 corrected_carrier_final=4 old_full_refusal=1 raw_unchanged_both=8' "$RUNNER_TEMP/llama-melee-current-reader.log"
+      - name: Compare actual native observations and raw archive bytes
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee "$RUNNER_TEMP/llama-melee-pairs.log"
+          import os, pathlib, re, hashlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          expected={
+              "normal-bare-negative":(-3,17,20,17),
+              "normal-wood-negative":(-4,17,21,17),
+              "normal-wood-zero":(0,17,17,17),
+              "normal-wood-positive":(4,17,13,13),
+              "peaceful-bare-negative":(-3,17,20,17),
+              "peaceful-wood-zero":(0,17,17,17),
+              "peaceful-wood-positive":(4,17,13,13),
+              "normal-full-negative":(-3,22,25,22)}
+          def receipts(path):
+              out={}
+              for line in path.read_bytes().decode("utf-8",errors="strict").splitlines():
+                  m=re.search(r"(?:^|\s)LLAMA_MELEE_NATIVE_OBSERVED (case=\S+ .* actual_held_update=1)$",line)
+                  if m is None:continue
+                  pairs=[part.split("=",1) for part in m.group(1).split()]
+                  fields=dict(pairs)
+                  assert len(fields)==len(pairs)
+                  assert set(fields)=={"case","ray","base","raw","before","after","player_hp","particles","spit_events","uses","hunger","saturation","exhaustion","actual_held_update"}
+                  case=fields.pop("case")
+                  assert case not in out,case
+                  out[case]=fields
+              assert set(out)==set(expected),out.keys()
+              return out
+          before=receipts(root/"llama-melee-baseline.log")
+          after=receipts(root/"llama-melee-native.log")
+          initial_equal=unaffected_equal=0
+          for name,(raw,hp,old_hp,new_hp) in expected.items():
+              a,b=before[name].copy(),after[name].copy()
+              assert float(a["raw"])==float(b["raw"])==raw
+              assert float(a["before"])==float(b["before"])==hp
+              assert float(a.pop("after"))==old_hp and float(b.pop("after"))==new_hp
+              assert a==b,(name,a,b)
+              for stage in ("initial","final"):
+                  p=f"{name}-{stage}.dvxl";x=(root/"llama-melee-baseline"/p).read_bytes();y=(root/"llama-melee-native"/p).read_bytes()
+                  assert x and y
+                  same=x==y
+                  if stage=="initial":initial_equal+=same
+                  elif raw>=0:unaffected_equal+=same
+                  else:assert not same,(name,stage)
+                  print(f"LLAMA_MELEE_FIX_RAW_PAIR case={name} stage={stage} equal={int(same)} prior_sha256={hashlib.sha256(x).hexdigest()} current_sha256={hashlib.sha256(y).hexdigest()}")
+              print(f"LLAMA_MELEE_FIX_OBSERVATION_PAIR_OK case={name} raw={raw} old_hp={old_hp} new_hp={new_hp} other_measured_fields_equal=1")
+          print(f"LLAMA_MELEE_FIX_PAIRS_OK changed_negative=4 unchanged_zero_positive=4 initial_raw_equal={initial_equal}/8 unaffected_final_raw_equal={unaffected_equal}/4")
+          PY
+      - name: Detached exact c1 reader of both actual ordinary archive cohorts
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/llama-melee-prior"
+          git worktree add --detach "$prior" c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C "$prior" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          export TC_LLAMA_MELEE_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          p="jogo/src/render/aldeia.rs"
+          marker=b"\n\n// BEGIN ordinary llama corrected melee exact previous reader (test only)."
+          candidate=subprocess.check_output(["git","show","HEAD:"+p])
+          assert candidate.count(marker)==1
+          fixture=marker+candidate.split(marker,1)[1]
+          prior=os.environ["TC_LLAMA_MELEE_PRIOR"]
+          old=subprocess.check_output(["git","-C",prior,"show","HEAD:"+p])
+          dst=Path(prior)/p
+          dst.write_bytes(old+fixture)
+          assert dst.read_bytes()==old+fixture
+          PY
+          export TC_LLAMA_MELEE_ROOT="$RUNNER_TEMP/llama-melee-native"
+          export TC_LLAMA_MELEE_BASELINE_ROOT="$RUNNER_TEMP/llama-melee-baseline"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::aldeia::ordinary_llama_melee_corrected_reader -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/llama-melee-prior-reader.log"
+          grep -Fq 'LLAMA_MELEE_FIX_READER_OK initial_archives=8 final_archives=8 valid_changed=8 full_save=1 stock_hp_effect_food_exact=1 native_raw_unchanged=8' "$RUNNER_TEMP/llama-melee-prior-reader.log"
+          grep -Fq 'LLAMA_MELEE_FIX_PAIRED_NATIVE_OK exact_player_initial=8 exact_player_final=7 exact_carrier_initial=8 exact_carrier_final_unaffected=4 corrected_carrier_final=4 old_full_refusal=1 raw_unchanged_both=8' "$RUNNER_TEMP/llama-melee-prior-reader.log"
+      - name: Original g38 spit/contact and carriage controls unchanged
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::aldeia::g38_aldeia_spit_contact_and_peaceful -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/llama-melee-g38-spit.log"
+          grep -Fq 'G38_ALDEIA_SPIT_CONTACT_OK normal_hit=1 blocked=1 peaceful_no_spit=2 llama_hit=4 native_reopen=1 no_flight_claim=1' "$RUNNER_TEMP/llama-melee-g38-spit.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::aldeia::g38_llama_real_carpet_app_and_save -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/llama-melee-g38-carpet.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/llama-melee-g38-carpet.log"
+      - name: Existing native aldeia, survival and local sound controls
+        run: |
+          set -euo pipefail
+          for target in aldeia_zumbi survival trader_llama_local_audio; do
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/llama-melee-existing-$target.log"
+            grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/llama-melee-existing-$target.log"
+          done
+          echo 'LLAMA_MELEE_EXISTING_CONTROLS_OK targets=3 g38_native=2'
+      - name: Retain native correction text logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-melee-fix-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/llama-melee-*.log
+          if-no-files-found: warn
+          retention-days: 7

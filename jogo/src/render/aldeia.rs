@@ -186,7 +186,7 @@ impl App {
         let listener=self.player.eye();let right=self.right_vec();
         let a = &mut self.world.aldeia;
         let l = &mut a.lhamas[k];
-        l.vida -= dano;
+        l.vida -= if dano < 0. { 0. } else { dano };
         if l.vida > 0. {
             // Java Snapshot 21w20a: llamas do not spit at players on
             // Peaceful. Damage inflicted on the llama is still real.
@@ -882,9 +882,9 @@ fn g42_llama_cargo_guard_app(){
 }
 
 
-// BEGIN ordinary llama negative melee diagnostic (test only).
+// BEGIN ordinary llama negative melee correction (test only).
 #[cfg(test)]
-mod ordinary_llama_melee_diagnostic {
+mod ordinary_llama_melee_correction {
     use super::*;
     use crate::{alchemy::EffectKind,block::AIR,shell::Difficulty};
     use std::{fs,path::PathBuf};
@@ -940,7 +940,7 @@ mod ordinary_llama_melee_diagnostic {
     }
 
     #[test]
-    fn ordinary_llama_melee_native_observed(){
+    fn ordinary_llama_melee_native_corrected(){
         let root=PathBuf::from(std::env::var_os("TC_LLAMA_MELEE_ROOT").expect("explicit new disposable root"));
         assert!(root.is_absolute());fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
         fs::write(root.join("llama-melee-disposable.txt"),b"TECHCRAFT LLAMA MELEE DISPOSABLE 1\n").unwrap();
@@ -976,7 +976,8 @@ mod ordinary_llama_melee_diagnostic {
             assert_eq!(base+a.survival.effects.attack_bonus(),raw);
             if weapon{assert!(a.held_stack().unwrap().enchants.is_empty());}
             let mut expected_llama=a.world.aldeia.lhamas[0].clone();
-            expected_llama.vida=initial-raw;
+            // Raw sign is independently asserted above; only actual HP may change.
+            expected_llama.vida=initial-if raw < 0. { 0. } else { raw };
             let mut stock=before.clone();
             if weapon{let s=stock.slots[0].as_mut().unwrap();s.durability=Some(s.durability.unwrap()-1);}
             let hp=if peaceful{20.}else{19.};
@@ -1009,26 +1010,13 @@ mod ordinary_llama_melee_diagnostic {
             a.mouse_left=false;
             a.save_and_title();
             let final_bytes=fs::read(&entry.save_path).unwrap();
-            let refused=expected_llama.vida>22.;
-            if refused{
-                // Observe the write failure from the *actual* SaveTitle,
-                // not a separate synthetic invalid save or manually
-                // restored bytes.
-                println!("LLAMA_MELEE_NATIVE_FULL_SAVE_OBSERVED screen={:?} disk_unchanged={} message={}",a.screen,u8::from(final_bytes==initial_bytes),a.error_message);
-                assert_eq!(a.screen,ShellScreen::Error);assert_eq!(a.error_return,ShellScreen::Paused);
-                assert_eq!(a.error_title,"NÃO DEU PARA SALVAR");
-                assert!(a.error_message.contains("chunk corrompido no save"));
-                assert_eq!(final_bytes,initial_bytes);
-                println!("LLAMA_MELEE_NATIVE_FULL_SAVE_REFUSED case={name} live_above_max=1 prior_bytes_exact=1");
-            }else{
-                assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
-                assert_ne!(final_bytes,initial_bytes);
-            }
+            assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            assert_ne!(final_bytes,initial_bytes);
+            println!("LLAMA_MELEE_FIX_SAVE_OK case={name} actual_save_title=1 archive_changed=1");
             fs::write(root.join(format!("{name}-final.dvxl")),&final_bytes).unwrap();
-            let expected_hp=if refused{20.}else{hp};
-            let expected_stock=if refused{before}else{stock};
-            let expected_counter=if refused{counter}else{counter+wear};
-            if refused{expected_llama.vida=initial;}
+            let expected_hp=hp;
+            let expected_stock=stock;
+            let expected_counter=counter+wear;
             let g=save::game_from_bytes(&final_bytes).unwrap();
             assert_eq!(g.world.aldeia.lhamas,vec![expected_llama.clone()]);
             let p=g.player.unwrap();assert_eq!(p.pos,FEET);
@@ -1049,43 +1037,73 @@ mod ordinary_llama_melee_diagnostic {
             assert_eq!(cold.survival.use_counter,expected_counter);assert_eq!(food(&cold.survival),foods);
             assert_eq!(spit(&mut cold),0);assert_eq!(cold.attack_cooldown,0.);
             assert_eq!(fs::read(&entry.save_path).unwrap(),final_bytes);
-            println!("LLAMA_MELEE_NATIVE_COLD_OK case={name} refused={} native_archive_and_next_frame_exact=1 no_replay=1 raw_unchanged=1",u8::from(refused));
+            println!("LLAMA_MELEE_NATIVE_COLD_OK case={name} refused=0 native_archive_and_next_frame_exact=1 no_replay=1 raw_unchanged=1");
         }
     }
 }
-// END ordinary llama negative melee diagnostic.
+// END ordinary llama negative melee correction.
 
 
-// BEGIN ordinary llama negative melee exact previous reader (test only).
+// BEGIN ordinary llama corrected melee exact previous reader (test only).
 #[cfg(test)]
 #[test]
-fn ordinary_llama_melee_previous_reader(){
+fn ordinary_llama_melee_corrected_reader(){
     use crate::alchemy::EffectKind;
     use std::{fs,path::PathBuf};
     let root=PathBuf::from(std::env::var_os("TC_LLAMA_MELEE_ROOT").expect("explicit native witness"));
     assert_eq!(fs::read(root.join("llama-melee-disposable.txt")).unwrap(),b"TECHCRAFT LLAMA MELEE DISPOSABLE 1\n");
+    let baseline=PathBuf::from(std::env::var_os("TC_LLAMA_MELEE_BASELINE_ROOT").expect("detached exact diagnostic root"));
+    assert_ne!(root.canonicalize().unwrap(),baseline.canonicalize().unwrap());
+    assert_eq!(fs::read(baseline.join("llama-melee-disposable.txt")).unwrap(),b"TECHCRAFT LLAMA MELEE DISPOSABLE 1\n");
     let items=ItemRegistry::new();
     // Independently specified expected native outcomes, not values copied
-    // from the candidate test's stdout. Full-health refusal must leave the
-    // prior valid archive, while the other seven are actual final saves.
-    for (name,weapon,weak,initial,final_hp,player_hp,refused) in [
-        ("normal-bare-negative",false,Some(0u8),17.,20.,19.,false),
-        ("normal-wood-negative",true,Some(1u8),17.,21.,19.,false),
-        ("normal-wood-zero",true,Some(0u8),17.,17.,19.,false),
-        ("normal-wood-positive",true,None,17.,13.,19.,false),
-        ("peaceful-bare-negative",false,Some(0u8),17.,20.,20.,false),
-        ("peaceful-wood-zero",true,Some(0u8),17.,17.,20.,false),
-        ("peaceful-wood-positive",true,None,17.,13.,20.,false),
-        ("normal-full-negative",false,Some(0u8),22.,22.,20.,true),
+    // from the candidate test's stdout. All eight are actual valid saves.
+    for (name,weapon,weak,initial,final_hp,old_final_hp,player_hp) in [
+        ("normal-bare-negative",false,Some(0u8),17.,17.,20.,19.),
+        ("normal-wood-negative",true,Some(1u8),17.,17.,21.,19.),
+        ("normal-wood-zero",true,Some(0u8),17.,17.,17.,19.),
+        ("normal-wood-positive",true,None,17.,13.,13.,19.),
+        ("peaceful-bare-negative",false,Some(0u8),17.,17.,20.,20.),
+        ("peaceful-wood-zero",true,Some(0u8),17.,17.,17.,20.),
+        ("peaceful-wood-positive",true,None,17.,13.,13.,20.),
+        ("normal-full-negative",false,Some(0u8),22.,22.,22.,19.),
     ]{
         let initial_path=root.join(format!("{name}-initial.dvxl"));
         let final_path=root.join(format!("{name}-final.dvxl"));
         let native_path=root.join("mundos").join(name).join(crate::shell::WORLD_SAVE_FILE);
         let before=fs::read(&initial_path).unwrap();let after=fs::read(&final_path).unwrap();
         assert_eq!(after,fs::read(&native_path).unwrap());
-        assert_eq!(before==after,refused);
-        for (bytes,hp,player,wear) in [(&before,initial,20.,false),(&after,final_hp,player_hp,weapon&&!refused)]{
+        assert_ne!(before,after);
+        let old_initial_path=baseline.join(format!("{name}-initial.dvxl"));
+        let old_final_path=baseline.join(format!("{name}-final.dvxl"));
+        let old_native_path=baseline.join("mundos").join(name).join(crate::shell::WORLD_SAVE_FILE);
+        let old_initial=fs::read(&old_initial_path).unwrap();
+        let old_final=fs::read(&old_final_path).unwrap();
+        assert_eq!(old_final,fs::read(&old_native_path).unwrap());
+        assert_eq!(old_initial==old_final,name=="normal-full-negative");
+        for (bytes,old_bytes,hp,old_hp,player,wear,is_final) in [
+            (&before,&old_initial,initial,initial,20.,false,false),
+            (&after,&old_final,final_hp,old_final_hp,player_hp,weapon,true),
+        ]{
             let g=save::game_from_bytes(bytes).unwrap();
+            let old=save::game_from_bytes(old_bytes).unwrap();
+            assert_eq!(g.base_seed,old.base_seed);assert_eq!(g.dimension,old.dimension);
+            let mut old_aldeia=old.world.aldeia.clone();
+            assert_eq!(old_aldeia.lhamas.len(),1);assert_eq!(old_aldeia.lhamas[0].vida,old_hp);
+            // All initial carriers and all unchanged final carriers must
+            // compare exactly; only proven negative healing is normalized.
+            if old_hp!=hp{old_aldeia.lhamas[0].vida=hp;}
+            // Full-health baseline final is the refused, initial archive;
+            // its visit timer did not advance on disk. Compare the full
+            // Lhama carrier there, and the complete village state otherwise.
+            if is_final&&name=="normal-full-negative"{
+                assert_eq!(g.world.aldeia.lhamas,old_aldeia.lhamas);
+            }else{
+                assert_eq!(g.world.aldeia,old_aldeia);
+                // All other complete PlayerSave values must equal directly,
+                // including effect duration and native player fields.
+                assert_eq!(g.player,old.player);
+            }
             assert!(g.world.aldeia.visita.is_none());assert!(g.world.aldeia.lider.is_none());
             let mut llama=Lhama::nova(Vec3::new(6.5,241.,8.5),2);llama.vida=hp;
             assert_eq!(g.world.aldeia.lhamas,vec![llama]);
@@ -1108,7 +1126,11 @@ fn ordinary_llama_melee_previous_reader(){
         assert_eq!(fs::read(&initial_path).unwrap(),before);
         assert_eq!(fs::read(&final_path).unwrap(),after);
         assert_eq!(fs::read(&native_path).unwrap(),after);
+        assert_eq!(fs::read(&old_initial_path).unwrap(),old_initial);
+        assert_eq!(fs::read(&old_final_path).unwrap(),old_final);
+        assert_eq!(fs::read(&old_native_path).unwrap(),old_final);
     }
-    println!("LLAMA_MELEE_NATIVE_PREVIOUS_READER_OK initial_archives=8 final_archives=8 valid_changed=7 full_refusal=1 stock_hp_effect_food_exact=1 native_raw_unchanged=8");
+    println!("LLAMA_MELEE_FIX_PAIRED_NATIVE_OK exact_player_initial=8 exact_player_final=7 exact_carrier_initial=8 exact_carrier_final_unaffected=4 corrected_carrier_final=4 old_full_refusal=1 raw_unchanged_both=8");
+    println!("LLAMA_MELEE_FIX_READER_OK initial_archives=8 final_archives=8 valid_changed=8 full_save=1 stock_hp_effect_food_exact=1 native_raw_unchanged=8");
 }
-// END ordinary llama negative melee exact previous reader.
+// END ordinary llama corrected melee exact previous reader.
