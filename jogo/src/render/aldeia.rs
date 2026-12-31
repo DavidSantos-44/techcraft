@@ -186,7 +186,7 @@ impl App {
         let listener=self.player.eye();let right=self.right_vec();
         let a = &mut self.world.aldeia;
         let l = &mut a.lhamas[k];
-        l.vida -= dano;
+        l.vida -= if dano < 0. { 0. } else { dano };
         if l.vida > 0. {
             // Java Snapshot 21w20a: llamas do not spit at players on
             // Peaceful. Damage inflicted on the llama is still real.
@@ -880,3 +880,257 @@ fn g42_llama_cargo_guard_app(){
     assert_eq!(b.survival.inventory.slots.iter().filter(|s|**s==Some(boots)).count(),1);
     println!("G42_LLAMA_CARGO_GUARD_OK malformed_clicks_refused=3 save_refused=1 exact_wear_name_enchant=1 native_reopens=2 recovered=1");
 }
+
+
+// BEGIN ordinary llama negative melee correction (test only).
+#[cfg(test)]
+mod ordinary_llama_melee_correction {
+    use super::*;
+    use crate::{alchemy::EffectKind,block::AIR,shell::Difficulty};
+    use std::{fs,path::PathBuf};
+    const FEET:Vec3=Vec3{x:4.5,y:241.,z:8.5};
+    const TARGET:Vec3=Vec3{x:6.5,y:241.,z:8.5};
+    const DT:f32=0.05;
+
+    fn fixture(peaceful:bool,weapon:bool,weak:Option<u8>,hp:f32)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 2..=13{for z in 2..=13{for y in 240..=247{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==240{STONE}else{AIR});
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        a.player=Player::new(FEET);a.spawn=FEET;a.world_spawn=FEET;
+        a.was_on_ground=true;a.fall_peak_y=FEET.y;
+        let d=TARGET+Vec3::new(0.,0.75,0.)-a.player.eye();
+        a.player.yaw=(-d.x).atan2(-d.z);
+        a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        a.settings.difficulty=if peaceful{Difficulty::Peaceful}else{Difficulty::Normal};
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.survival.health=20.;a.survival.hunger=10.;a.survival.saturation=1.;a.survival.exhaustion=3.9;
+        if let Some(amp)=weak{a.survival.effects.apply(EffectKind::Weakness,amp,90.);}
+        if weapon{a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_WOODEN_SWORD,1));}
+        a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.keys.clear();
+        a.eco=None;a.eco_texto=None;a.mobs.clear();a.inactive.clear();a.drops.clear();a.orbs.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();
+        assert!(a.current_world.is_none()&&!a.ui_open);
+        assert_eq!(a.world.aldeia,crate::aldeia_zumbi::Estado::default());
+        let mut llama=Lhama::nova(TARGET,2);
+        assert_eq!(llama.vida,22.);
+        // Authored pre-injury, not a simulated previous strike; independent
+        // full-health case starts at the exact carrier maximum.
+        llama.vida=hp;
+        a.world.aldeia.lhamas.push(llama);
+        assert!(a.world.is_resident(TARGET.block_pos())&&a.world.is_resident(FEET.block_pos()));
+        a
+    }
+    fn food(s:&SurvivalState)->(f32,f32,f32){(s.hunger,s.saturation,s.exhaustion)}
+    fn ray(a:&App)->f32{
+        let eye=a.player.eye();let d=a.player.look_dir();
+        let bounds=Aabb{min:TARGET-Vec3::new(0.48,0.,0.48),max:TARGET+Vec3::new(0.48,1.85,0.48)};
+        let dist=crate::endgame::ray_hit_aabb(bounds,eye,d,3.8).expect("actual llama ray");
+        assert!(dist>0.&&dist<3.8);
+        assert!(raycast(&a.world,eye,d,dist).is_none());
+        assert!(matches!(a.alvo_aldeia(eye,d,true),Some(Alvo::Lhama(0))));
+        dist
+    }
+    fn spit(a:&mut App)->usize{
+        a.audio.drain_test_events().into_iter().filter(|s|*s==Sound::LlamaSpit).count()
+    }
+
+    #[test]
+    fn ordinary_llama_melee_native_corrected(){
+        let root=PathBuf::from(std::env::var_os("TC_LLAMA_MELEE_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        fs::write(root.join("llama-melee-disposable.txt"),b"TECHCRAFT LLAMA MELEE DISPOSABLE 1\n").unwrap();
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let prev=std::env::current_dir().unwrap();std::env::set_current_dir(&root).unwrap();let _cwd=Cwd(prev);
+        for (name,peaceful,weapon,weak,initial,raw) in [
+            ("normal-bare-negative",false,false,Some(0u8),17.,-3.),
+            ("normal-wood-negative",false,true,Some(1u8),17.,-4.),
+            ("normal-wood-zero",false,true,Some(0u8),17.,0.),
+            ("normal-wood-positive",false,true,None,17.,4.),
+            ("peaceful-bare-negative",true,false,Some(0u8),17.,-3.),
+            ("peaceful-wood-zero",true,true,Some(0u8),17.,0.),
+            ("peaceful-wood-positive",true,true,None,17.,4.),
+            ("normal-full-negative",false,false,Some(0u8),22.,-3.),
+        ]{
+            let mut a=fixture(peaceful,weapon,weak,initial);
+            let entry=crate::shell::create_world_entry(&root.join("mundos"),name,197,GameMode::Survival.name()).unwrap();
+            assert_eq!(entry.slug,name);a.current_world=Some(entry.clone());
+            let before=a.survival.inventory.clone();let foods=food(&a.survival);
+            let counter=a.survival.use_counter;assert_eq!(counter,0);
+            assert_eq!(foods,(10.,1.,3.9));
+            // Establish a genuine prior valid archive even for the 22 HP
+            // case. This is an ordinary entry, not a private runtime scope.
+            assert!(a.save_game(),"initial native save: {}",a.error_message);
+            let initial_bytes=fs::read(&entry.save_path).unwrap();
+            fs::write(root.join(format!("{name}-initial.dvxl")),&initial_bytes).unwrap();
+            let g=save::game_from_bytes(&initial_bytes).unwrap();
+            assert_eq!(g.world.aldeia.lhamas,a.world.aldeia.lhamas);
+            assert_eq!(g.player.unwrap().survival.inventory,before);
+            let dist=ray(&a);let base=if weapon{4.}else{1.};
+            assert_eq!(attack_damage(a.held_stack(),&a.items),base);
+            assert_eq!(a.survival.effects.attack_bonus(),weak.map_or(0.,|v|-4.*(f32::from(v)+1.)));
+            assert_eq!(base+a.survival.effects.attack_bonus(),raw);
+            if weapon{assert!(a.held_stack().unwrap().enchants.is_empty());}
+            let mut expected_llama=a.world.aldeia.lhamas[0].clone();
+            // Raw sign is independently asserted above; only actual HP may change.
+            expected_llama.vida=initial-if raw < 0. { 0. } else { raw };
+            let mut stock=before.clone();
+            if weapon{let s=stock.slots[0].as_mut().unwrap();s.durability=Some(s.durability.unwrap()-1);}
+            let hp=if peaceful{20.}else{19.};
+            let wear=if weapon{1u64}else{0};
+            let expected_spit=usize::from(!peaceful);
+            a.grabbed=true;a.mouse_left=true;a.particles.clear();let _=spit(&mut a);
+            // Real App frame with held physical-left equivalent state:
+            // no call to golpe_aldeia, direct damage, or injected attack.
+            a.update(DT);
+            assert_eq!(a.screen,ShellScreen::Playing);assert_eq!(a.player.pos,FEET);
+            assert_eq!(a.attack_cooldown,0.4);
+            let observed_spit=spit(&mut a);
+            println!("LLAMA_MELEE_NATIVE_OBSERVED case={name} ray={dist} base={base} raw={raw} before={initial} after={} player_hp={} particles={} spit_events={observed_spit} uses={} hunger={} saturation={} exhaustion={} actual_held_update=1",
+                a.world.aldeia.lhamas[0].vida,a.survival.health,a.particles.len(),a.survival.use_counter,
+                a.survival.hunger,a.survival.saturation,a.survival.exhaustion);
+            assert_eq!(a.world.aldeia.lhamas,vec![expected_llama.clone()]);
+            assert_eq!(a.survival.health,hp);assert_eq!(a.survival.inventory,stock);
+            assert_eq!(a.survival.use_counter,counter+wear);assert_eq!(food(&a.survival),foods);
+            assert_eq!(observed_spit,expected_spit);assert_eq!(a.particles.len(),expected_spit*7);
+            assert!(a.drops.is_empty()&&a.orbs.is_empty());
+            a.update(DT); // same held button; actual native cooldown
+            assert!(a.attack_cooldown>0.&&a.attack_cooldown<0.4);
+            assert_eq!(a.world.aldeia.lhamas,vec![expected_llama.clone()]);
+            assert_eq!(a.survival.health,hp);assert_eq!(a.survival.inventory,stock);
+            assert_eq!(a.survival.use_counter,counter+wear);assert_eq!(food(&a.survival),foods);
+            assert_eq!(spit(&mut a),0);assert!(a.particles.len()<=expected_spit*7);
+            assert!(a.drops.is_empty()&&a.orbs.is_empty());
+            println!("LLAMA_MELEE_NATIVE_COOLDOWN_OK case={name} second_held_no_repeat=1 live_hp_stock_food_exact=1");
+            assert_eq!(fs::read(&entry.save_path).unwrap(),initial_bytes);
+            a.mouse_left=false;
+            a.save_and_title();
+            let final_bytes=fs::read(&entry.save_path).unwrap();
+            assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            assert_ne!(final_bytes,initial_bytes);
+            println!("LLAMA_MELEE_FIX_SAVE_OK case={name} actual_save_title=1 archive_changed=1");
+            fs::write(root.join(format!("{name}-final.dvxl")),&final_bytes).unwrap();
+            let expected_hp=hp;
+            let expected_stock=stock;
+            let expected_counter=counter+wear;
+            let g=save::game_from_bytes(&final_bytes).unwrap();
+            assert_eq!(g.world.aldeia.lhamas,vec![expected_llama.clone()]);
+            let p=g.player.unwrap();assert_eq!(p.pos,FEET);
+            assert_eq!(p.survival.health,expected_hp);assert_eq!(p.survival.inventory,expected_stock);
+            assert_eq!(p.survival.use_counter,expected_counter);assert_eq!(food(&p.survival),foods);
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.settings.difficulty=if peaceful{Difficulty::Peaceful}else{Difficulty::Normal};
+            cold.current_world=Some(entry.clone());
+            cold.load_save_from(&entry.save_path).unwrap();cold.screen=ShellScreen::Playing;
+            assert_eq!(cold.world.aldeia.lhamas,vec![expected_llama.clone()]);
+            assert_eq!(cold.survival.health,expected_hp);assert_eq!(cold.survival.inventory,expected_stock);
+            assert_eq!(cold.survival.use_counter,expected_counter);assert_eq!(food(&cold.survival),foods);
+            assert_eq!(cold.survival.effects.amplifier(EffectKind::Weakness),weak);
+            assert!(!cold.mouse_left);let _=spit(&mut cold);
+            cold.update(DT);
+            assert_eq!(cold.world.aldeia.lhamas,vec![expected_llama]);
+            assert_eq!(cold.survival.health,expected_hp);assert_eq!(cold.survival.inventory,expected_stock);
+            assert_eq!(cold.survival.use_counter,expected_counter);assert_eq!(food(&cold.survival),foods);
+            assert_eq!(spit(&mut cold),0);assert_eq!(cold.attack_cooldown,0.);
+            assert_eq!(fs::read(&entry.save_path).unwrap(),final_bytes);
+            println!("LLAMA_MELEE_NATIVE_COLD_OK case={name} refused=0 native_archive_and_next_frame_exact=1 no_replay=1 raw_unchanged=1");
+        }
+    }
+}
+// END ordinary llama negative melee correction.
+
+
+// BEGIN ordinary llama corrected melee exact previous reader (test only).
+#[cfg(test)]
+#[test]
+fn ordinary_llama_melee_corrected_reader(){
+    use crate::alchemy::EffectKind;
+    use std::{fs,path::PathBuf};
+    let root=PathBuf::from(std::env::var_os("TC_LLAMA_MELEE_ROOT").expect("explicit native witness"));
+    assert_eq!(fs::read(root.join("llama-melee-disposable.txt")).unwrap(),b"TECHCRAFT LLAMA MELEE DISPOSABLE 1\n");
+    let baseline=PathBuf::from(std::env::var_os("TC_LLAMA_MELEE_BASELINE_ROOT").expect("detached exact diagnostic root"));
+    assert_ne!(root.canonicalize().unwrap(),baseline.canonicalize().unwrap());
+    assert_eq!(fs::read(baseline.join("llama-melee-disposable.txt")).unwrap(),b"TECHCRAFT LLAMA MELEE DISPOSABLE 1\n");
+    let items=ItemRegistry::new();
+    // Independently specified expected native outcomes, not values copied
+    // from the candidate test's stdout. All eight are actual valid saves.
+    for (name,weapon,weak,initial,final_hp,old_final_hp,player_hp) in [
+        ("normal-bare-negative",false,Some(0u8),17.,17.,20.,19.),
+        ("normal-wood-negative",true,Some(1u8),17.,17.,21.,19.),
+        ("normal-wood-zero",true,Some(0u8),17.,17.,17.,19.),
+        ("normal-wood-positive",true,None,17.,13.,13.,19.),
+        ("peaceful-bare-negative",false,Some(0u8),17.,17.,20.,20.),
+        ("peaceful-wood-zero",true,Some(0u8),17.,17.,17.,20.),
+        ("peaceful-wood-positive",true,None,17.,13.,13.,20.),
+        ("normal-full-negative",false,Some(0u8),22.,22.,22.,19.),
+    ]{
+        let initial_path=root.join(format!("{name}-initial.dvxl"));
+        let final_path=root.join(format!("{name}-final.dvxl"));
+        let native_path=root.join("mundos").join(name).join(crate::shell::WORLD_SAVE_FILE);
+        let before=fs::read(&initial_path).unwrap();let after=fs::read(&final_path).unwrap();
+        assert_eq!(after,fs::read(&native_path).unwrap());
+        assert_ne!(before,after);
+        let old_initial_path=baseline.join(format!("{name}-initial.dvxl"));
+        let old_final_path=baseline.join(format!("{name}-final.dvxl"));
+        let old_native_path=baseline.join("mundos").join(name).join(crate::shell::WORLD_SAVE_FILE);
+        let old_initial=fs::read(&old_initial_path).unwrap();
+        let old_final=fs::read(&old_final_path).unwrap();
+        assert_eq!(old_final,fs::read(&old_native_path).unwrap());
+        assert_eq!(old_initial==old_final,name=="normal-full-negative");
+        for (bytes,old_bytes,hp,old_hp,player,wear,is_final) in [
+            (&before,&old_initial,initial,initial,20.,false,false),
+            (&after,&old_final,final_hp,old_final_hp,player_hp,weapon,true),
+        ]{
+            let g=save::game_from_bytes(bytes).unwrap();
+            let old=save::game_from_bytes(old_bytes).unwrap();
+            assert_eq!(g.base_seed,old.base_seed);assert_eq!(g.dimension,old.dimension);
+            let mut old_aldeia=old.world.aldeia.clone();
+            assert_eq!(old_aldeia.lhamas.len(),1);assert_eq!(old_aldeia.lhamas[0].vida,old_hp);
+            // All initial carriers and all unchanged final carriers must
+            // compare exactly; only proven negative healing is normalized.
+            if old_hp!=hp{old_aldeia.lhamas[0].vida=hp;}
+            // Full-health baseline final is the refused, initial archive;
+            // its visit timer did not advance on disk. Compare the full
+            // Lhama carrier there, and the complete village state otherwise.
+            if is_final&&name=="normal-full-negative"{
+                assert_eq!(g.world.aldeia.lhamas,old_aldeia.lhamas);
+            }else{
+                assert_eq!(g.world.aldeia,old_aldeia);
+                // All other complete PlayerSave values must equal directly,
+                // including effect duration and native player fields.
+                assert_eq!(g.player,old.player);
+            }
+            assert!(g.world.aldeia.visita.is_none());assert!(g.world.aldeia.lider.is_none());
+            let mut llama=Lhama::nova(Vec3::new(6.5,241.,8.5),2);llama.vida=hp;
+            assert_eq!(g.world.aldeia.lhamas,vec![llama]);
+            let p=g.player.unwrap();
+            assert_eq!(p.pos,Vec3::new(4.5,241.,8.5));
+            assert_eq!(p.survival.mode,GameMode::Survival);
+            assert_eq!(p.survival.health,player);
+            assert_eq!((p.survival.hunger,p.survival.saturation,p.survival.exhaustion),(10.,1.,3.9));
+            assert_eq!(p.survival.effects.amplifier(EffectKind::Weakness),weak);
+            let mut stock=SurvivalState::new().inventory;
+            if weapon{
+                let mut held=ItemStack::new(&items,ITEM_WOODEN_SWORD,1);
+                if wear{held.durability=Some(held.durability.unwrap()-1);}
+                stock.slots[0]=Some(held);
+            }
+            stock.slots[1]=Some(ItemStack::new(&items,ITEM_STONE,3));
+            assert_eq!(p.survival.inventory,stock);
+            assert_eq!(p.survival.use_counter,if wear{1u64}else{0});
+        }
+        assert_eq!(fs::read(&initial_path).unwrap(),before);
+        assert_eq!(fs::read(&final_path).unwrap(),after);
+        assert_eq!(fs::read(&native_path).unwrap(),after);
+        assert_eq!(fs::read(&old_initial_path).unwrap(),old_initial);
+        assert_eq!(fs::read(&old_final_path).unwrap(),old_final);
+        assert_eq!(fs::read(&old_native_path).unwrap(),old_final);
+    }
+    println!("LLAMA_MELEE_FIX_PAIRED_NATIVE_OK exact_player_initial=8 exact_player_final=7 exact_carrier_initial=8 exact_carrier_final_unaffected=4 corrected_carrier_final=4 old_full_refusal=1 raw_unchanged_both=8");
+    println!("LLAMA_MELEE_FIX_READER_OK initial_archives=8 final_archives=8 valid_changed=8 full_save=1 stock_hp_effect_food_exact=1 native_raw_unchanged=8");
+}
+// END ordinary llama corrected melee exact previous reader.
