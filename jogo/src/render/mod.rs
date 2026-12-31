@@ -16348,7 +16348,22 @@ impl App {
         use crate::bee::Phase;
         let Some(i)=self.bee_hit_qa(eye,dir,3.8)else{return false;};
         if self.attack_cooldown>0.{return true;}
-        let dmg=crate::item::attack_damage(self.held_stack(),&self.items);
+        let mut dmg=crate::item::attack_damage(self.held_stack(),&self.items);
+        // Plain Survival melee uses the same effect bonus as ordinary mobs.
+        // Keep legacy Creative, enchanted and neutral routes exactly as-is.
+        if self.survival.mode==GameMode::Survival
+            &&self.held_stack().map_or(true,|s|s.enchants.is_empty()){
+            let bonus=self.survival.effects.attack_bonus();
+            if bonus!=0.{
+                dmg=(dmg+bonus).max(0.);
+                if dmg<=0.{
+                    // A real target still consumes this swing/cooldown,
+                    // but no injury means no anger, flash or tool wear.
+                    self.attack_cooldown=0.6;self.viewmodel.trigger_swing();
+                    return true;
+                }
+            }
+        }
         let at=self.world.bees.bees[i].pos;
         let b=&mut self.world.bees.bees[i];b.health-=dmg;
         #[cfg(feature="visual-abelha-astra")]
@@ -33416,3 +33431,556 @@ fn ordinary_shulker_melee_paired_reader(){
     println!("SHULKER_MELEE_FIX_PAIRED_NATIVE_OK exact_player_initial=10 exact_player_final_unchanged=6 normalized_player_final=4 exact_guard_both=20 native_raw_unchanged_both=20");
 }
 // END ordinary shulker paired native exact reader.
+
+
+// BEGIN ordinary bee melee effects and wear diagnostic (test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_bee_melee_diagnostic {
+    use super::*;
+    use crate::{alchemy::EffectKind,bee::{HivePose,Phase,QA_INSIDE_EMPTY},block::{AIR,OBSIDIAN,STONE},
+        item::{ItemId,ITEM_WOODEN_SWORD,ITEM_WOODEN_PICKAXE,ITEM_NETHERITE_AXE,ITEM_STONE},shell::Difficulty};
+    use std::{fs,path::PathBuf};
+    const FEET:Vec3=Vec3{x:4.5,y:241.,z:8.5};
+    const HIVE:IVec3=IVec3{x:7,y:242,z:9};
+    const SUPPORT:IVec3=IVec3{x:7,y:241,z:9};
+    const EXIT:Vec3=Vec3{x:7.5,y:242.5,z:8.5};
+    const WALL:IVec3=IVec3{x:6,y:242,z:8};
+    const DT:f32=0.05;
+    const POSE:HivePose=HivePose{nest:false,facing:0,full:false};
+
+    fn food(s:&SurvivalState)->(f32,f32,f32){(s.hunger,s.saturation,s.exhaustion)}
+    fn fixture(weapon:Option<ItemId>,effect:Option<(EffectKind,u8)>,sat:f32,creative:bool,miss:bool,blocked:bool)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.inactive.clear();
+        assert_eq!(a.world.dimension,Dimension::Overworld);
+        a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 2..=13{for z in 2..=13{for y in 240..=247{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==240{STONE}else{AIR});
+        }}}
+        a.world.set_block_quiet(SUPPORT,STONE);
+        if blocked{
+            for y in 241..=243{a.world.set_block_quiet(IVec3::new(6,y,8),OBSIDIAN);}
+        }
+        a.player=Player::new(FEET);a.spawn=FEET;a.world_spawn=FEET;
+        a.was_on_ground=true;a.fall_peak_y=FEET.y;
+        let delta=EXIT-a.player.eye();
+        a.player.yaw=(-delta.x).atan2(-delta.z);a.player.pitch=delta.y.atan2(delta.x.hypot(delta.z));
+        if miss{a.player.yaw=0.;a.player.pitch=0.;}
+        a.survival=SurvivalState::new();
+        a.survival.mode=if creative{GameMode::Creative}else{GameMode::Survival};
+        a.survival.health=20.;a.survival.hunger=10.;a.survival.saturation=sat;a.survival.exhaustion=3.9;
+        if let Some((kind,amp))=effect{a.survival.effects.apply(kind,amp,90.);}
+        if let Some(id)=weapon{a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,id,1));}
+        a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        a.settings.difficulty=Difficulty::Normal;
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.keys.clear();
+        a.eco=None;a.eco_texto=None;a.mobs.clear();a.drops.clear();a.orbs.clear();
+        a.reset_streaming_around_player();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        // Author a clear short interval between ordinary ambient weather
+        // polls (three frames, 0.15s). No handler or combat result is set.
+        a.amb_timer=0.5;
+        assert!(a.day.is_day()&&!a.weather.kind.is_precipitating());
+        assert!(a.current_world.is_none()&&!a.ui_open);
+        assert!(a.world.bees.hives.is_empty()&&a.world.bees.bees.is_empty());
+        assert_eq!(a.world.bees.next_id,0);assert_eq!(a.world.bees.tick,0);
+        assert!(a.world.is_resident(HIVE)&&a.world.is_resident(SUPPORT));
+        assert!(a.streamer.is_active(ChunkPos::new(0,0)));
+        assert_eq!(a.world.get_block(SUPPORT),STONE);
+        assert_eq!(a.world.get_block(HIVE),AIR);
+        assert_eq!(a.world.get_block(POSE.exit(HIVE)),AIR);
+        // Normal world-owned hive placement and native occupant
+        // registration. The mature inside timer is an authored initial
+        // state, NOT a native natural-spawn/600-frame incubation claim.
+        a.world.set_block_quiet(HIVE,POSE.id());
+        assert!(a.world.bees.add_inside_qa(HIVE));
+        assert_eq!(a.world.bees.bees.len(),1);
+        let b=&mut a.world.bees.bees[0];
+        assert_eq!((b.id,b.health,b.phase,b.timer),(0,10.,Phase::Inside,0));
+        b.timer=QA_INSIDE_EMPTY-1;
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        assert!(a.world.bees.valid(&a.world));
+        a
+    }
+    fn carrier(a:&App)->Option<crate::bee::Bee>{
+        assert_eq!(a.world.get_block(HIVE),POSE.id());
+        assert_eq!(a.world.get_block(SUPPORT),STONE);
+        assert_eq!(a.world.get_block(POSE.exit(HIVE)),AIR);
+        let c=&a.world.bees;
+        assert!(c.valid(&a.world)&&c.ages.is_empty()&&c.hive_names.is_empty());
+        assert_eq!(c.hives.len(),1);assert_eq!(c.hives[&HIVE].honey,0);
+        assert_eq!(c.next_id,1);assert!(c.bees.len()<=1);
+        c.bees.first().copied().map(|b|{
+            assert_eq!(b.id,0);assert_eq!(b.hive,Some(HIVE));assert_eq!(b.flower,None);
+            assert!(!c.juvenile(b.id));assert_eq!(c.age(b.id),crate::breeding::AnimalAge::Adult);
+            assert!(!b.nectar);assert_eq!((b.crop_cooldown,b.fertilized),(0,0));b
+        })
+    }
+    fn ray(a:&App,miss:bool,blocked:bool)->Option<f32>{
+        let b=carrier(a).unwrap();assert_ne!(b.phase,Phase::Inside);
+        let eye=a.player.eye();let dir=a.player.look_dir();
+        let half=Vec3::new(0.35,0.22,0.35);
+        let bb=crate::math::Aabb{min:b.pos-half,max:b.pos+half};
+        let hit=ray_hit_aabb(bb,eye,dir,3.8);
+        if miss{assert!(hit.is_none());return None;}
+        let dist=hit.expect("actual native adult bee AABB");assert!(dist>0.&&dist<3.8);
+        let block=raycast(&a.world,eye,dir,3.8);
+        if blocked{
+            let blocked_hit=block.expect("actual earlier collision");
+            assert_eq!(a.world.get_block(blocked_hit.block),OBSIDIAN);
+            assert!(blocked_hit.distance<dist);
+        }else{
+            assert!(!block.is_some_and(|h|h.distance<dist));
+            assert!(!nearest_mob_hit(&a.mobs,eye,dir,3.8).is_some_and(|(_,d)|d<dist));
+        }
+        Some(dist)
+    }
+    fn player(a:&App,stock:&Inventory,uses:u64,foods:(f32,f32,f32)){
+        assert_eq!(a.player.pos,FEET);assert_eq!(a.survival.health,20.);
+        assert_eq!(&a.survival.inventory,stock);assert_eq!(a.survival.use_counter,uses);
+        assert_eq!(food(&a.survival),foods);assert!(a.drops.is_empty()&&a.orbs.is_empty());
+        assert_eq!(a.survival.experience.total,0);
+        assert!(a.survival.effects.amplifier(EffectKind::Poison).is_none());
+    }
+    #[test]
+    fn ordinary_bee_melee_native_corrected(){
+        let root=PathBuf::from(std::env::var_os("TC_BEE_MELEE_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        fs::write(root.join("bee-melee-disposable.txt"),b"TECHCRAFT BEE MELEE DISPOSABLE 1\n").unwrap();
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let prev=std::env::current_dir().unwrap();std::env::set_current_dir(&root).unwrap();let _cwd=Cwd(prev);
+        use EffectKind::{Weakness,Strength};
+        for (name,weapon,effect,sat,creative,miss,blocked,base,raw) in [
+            ("bare-neutral",None,None,0.,false,false,false,1.,1.),
+            ("bare-weakness",None,Some((Weakness,0u8)),0.,false,false,false,1.,-3.),
+            ("bare-strength",None,Some((Strength,0)),0.,false,false,false,1.,4.),
+            ("wood-neutral",Some(ITEM_WOODEN_SWORD),None,1.,false,false,false,4.,4.),
+            ("wood-weakness-zero",Some(ITEM_WOODEN_SWORD),Some((Weakness,0)),0.,false,false,false,4.,0.),
+            ("wood-weakness-negative",Some(ITEM_WOODEN_SWORD),Some((Weakness,1)),1.,false,false,false,4.,-4.),
+            ("wood-strength",Some(ITEM_WOODEN_SWORD),Some((Strength,0)),1.,false,false,false,4.,7.),
+            ("pickaxe-neutral",Some(ITEM_WOODEN_PICKAXE),None,1.,false,false,false,2.,2.),
+            ("miss",Some(ITEM_WOODEN_SWORD),Some((Weakness,0)),1.,false,true,false,4.,0.),
+            ("occluded",Some(ITEM_WOODEN_SWORD),Some((Weakness,0)),1.,false,false,true,4.,0.),
+            ("creative-wood-weakness",Some(ITEM_WOODEN_SWORD),Some((Weakness,0)),1.,true,false,false,4.,0.),
+            ("axe-lethal",Some(ITEM_NETHERITE_AXE),None,1.,false,false,false,10.,10.),
+        ]{
+            let mut a=fixture(weapon,effect,sat,creative,miss,blocked);
+            let entry=crate::shell::create_world_entry(&root.join("mundos"),name,197,a.survival.mode.name()).unwrap();
+            assert_eq!(entry.slug,name);a.current_world=Some(entry.clone());
+            let stock=a.survival.inventory.clone();let foods=(10.,sat,3.9);
+            if let Some(s)=a.held_stack(){assert!(s.enchants.is_empty());}
+            assert_eq!(attack_damage(a.held_stack(),&a.items),base);
+            assert_eq!(base+a.survival.effects.attack_bonus(),raw);
+            // Native ordinary App frame actually releases the occupant.
+            // No write to phase/position/health and no colony tick call.
+            assert!(!a.mouse_left);a.update(DT);
+            assert_eq!(a.world.bees.tick,1);
+            let b=carrier(&a).unwrap();assert_eq!((b.health,b.phase,b.timer,b.pos),(10.,Phase::Seek,0,EXIT));
+            player(&a,&stock,0,foods);
+            let dist=ray(&a,miss,blocked);
+            assert!(a.save_game(),"initial native save: {}",a.error_message);
+            let initial=fs::read(&entry.save_path).unwrap();
+            fs::write(root.join(format!("{name}-initial.dvxl")),&initial).unwrap();
+            let g=save::game_from_bytes(&initial).unwrap();
+            assert_eq!(g.world.dimension,Dimension::Overworld);
+            assert_eq!(g.world.bees,a.world.bees);
+            assert_eq!(g.player.unwrap().survival.inventory,stock);
+            let hit=!miss&&!blocked;
+            // Existing engine attack bonus for plain Survival only; not
+            // an assertion of exact Java bee combat rules.
+            let damage=if creative{base}else{raw.max(0.)};
+            let injured=hit&&damage>0.;
+            let after_hp=if injured{10.-damage}else{10.};
+            let width=if injured&&weapon.is_some()&&!creative{1u64}else{0};
+            let mut after_stock=stock.clone();
+            if width==1{let s=after_stock.slots[0].as_mut().unwrap();s.durability=Some(s.durability.unwrap()-1);}
+            a.grabbed=true;a.mouse_left=true;a.particles.clear();
+            // Real held-left native App entry. No direct handler, hurt,
+            // wear, damage application or synthetic combat outcome.
+            a.update(DT);
+            assert_eq!(a.world.bees.tick,2);
+            let actual=carrier(&a);
+            let hp=actual.map_or(0.,|b|b.health);
+            assert_eq!(hp,after_hp);assert_eq!(actual.is_none(),after_hp==0.);
+            if let Some(b)=actual{
+                assert_eq!((b.phase,b.timer,b.pos),(if injured{Phase::Angry}else{Phase::Seek},if injured{0}else{1},EXIT));
+            }
+            player(&a,&after_stock,width,foods);
+            assert_eq!(a.attack_cooldown,if hit{0.6}else{0.});
+            assert_eq!(a.particles.len(),0);
+            println!("BEE_MELEE_FIX_OBSERVED case={name} ray={dist:?} base={base} raw_generic_reference={raw} hp_before=10 hp_after={hp} phase={:?} age_adult=1 generic_route_damage_reference={} attack_cd={} wear_counter={} hunger={} saturation={} exhaustion={} particles={} xp={} drops={} creative={} actual_held_update=1",
+                actual.map(|b|b.phase),if creative{100.}else{raw.max(0.)},a.attack_cooldown,a.survival.use_counter,a.survival.hunger,
+                a.survival.saturation,a.survival.exhaustion,a.particles.len(),a.survival.experience.total,a.drops.len(),u8::from(creative));
+            // Still-held frame: the real angry adult can approach by
+            // its normal 0.1 step, but no second damage/wear/debit.
+            a.update(DT);
+            let final_bee=carrier(&a);
+            assert_eq!(final_bee.map_or(0.,|b|b.health),after_hp);
+            if let Some(b)=final_bee{
+                assert_eq!(b.phase,if injured{Phase::Angry}else{Phase::Seek});
+                assert_eq!(b.timer,if injured{1}else{2});
+                let moved=(b.pos-EXIT).length();
+                if injured&&!creative{assert!((moved-0.1).abs()<0.0001);}
+                else{assert_eq!(b.pos,EXIT);}
+            }else{assert_eq!(a.world.bees.tick,2);}
+            let second_ray=if final_bee.is_some(){
+                assert_eq!(a.world.bees.tick,3);
+                ray(&a,miss,blocked)
+            }else{None};
+            if hit{assert!(a.attack_cooldown>0.&&a.attack_cooldown<0.6);}
+            else{assert_eq!(a.attack_cooldown,0.);}
+            player(&a,&after_stock,width,foods);
+            // visual-abelha-astra queues 12 grains on a lethal hit
+            // (Ambar::hit), emitted by the next ordinary App update.
+            // Nonlethal and no-hit controls must still emit none.
+            let expected_particles=if cfg!(feature="visual-abelha-astra")&&after_hp==0.{12}else{0};
+            println!("BEE_MELEE_FIX_SECOND_PARTICLES case={name} actual={} expected={expected_particles}",a.particles.len());
+            assert_eq!(a.particles.len(),expected_particles);
+            if blocked{assert_eq!(a.world.get_block(WALL),OBSIDIAN);}
+            println!("BEE_MELEE_FIX_COOLDOWN_OK case={name} second_held_no_repeat=1 live_hp_stock_food_exact=1 bee_pos={:?} colony_tick={} second_ray={second_ray:?} target_gone={} particles2={}",final_bee.map(|b|b.pos),a.world.bees.tick,u8::from(final_bee.is_none()),a.particles.len());
+            assert_eq!(fs::read(&entry.save_path).unwrap(),initial);
+            let final_colony=a.world.bees.clone();
+            a.mouse_left=false;a.save_and_title();
+            assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            let final_bytes=fs::read(&entry.save_path).unwrap();assert_ne!(final_bytes,initial);
+            fs::write(root.join(format!("{name}-final.dvxl")),&final_bytes).unwrap();
+            let g=save::game_from_bytes(&final_bytes).unwrap();
+            assert_eq!(g.world.dimension,Dimension::Overworld);
+            assert_eq!(g.world.bees,final_colony);
+            let p=g.player.unwrap();assert_eq!(p.pos,FEET);
+            assert_eq!(p.survival.inventory,after_stock);assert_eq!(food(&p.survival),foods);
+            assert_eq!(p.survival.use_counter,width);
+            drop(a);
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.settings.difficulty=Difficulty::Normal;
+            cold.current_world=Some(entry.clone());
+            cold.load_save_from(&entry.save_path).unwrap();cold.screen=ShellScreen::Playing;
+            assert_eq!(cold.world.bees,final_colony);assert_eq!(carrier(&cold),final_bee);
+            assert_eq!(cold.survival.mode,if creative{GameMode::Creative}else{GameMode::Survival});
+            for k in [Weakness,Strength]{assert_eq!(cold.survival.effects.amplifier(k),
+                effect.filter(|(kind,_)|*kind==k).map(|(_,amp)|amp));}
+            player(&cold,&after_stock,width,foods);
+            assert!(!cold.mouse_left);assert_eq!(cold.attack_cooldown,0.);
+            // Natural idle after genuine cold load cannot replay the attack.
+            // Weather/clock can be freshly sampled by the Overworld here;
+            // it may send a neutral bee home. The durable record was
+            // compared exactly before this frame; do not freeze AI.
+            cold.update(DT);
+            let reopened=carrier(&cold);
+            assert_eq!(reopened.map_or(0.,|b|b.health),after_hp);
+            assert_eq!(reopened.is_none(),final_bee.is_none());
+            if let Some(b)=reopened{
+                assert_eq!(cold.world.bees.tick,final_colony.tick+1);
+                if injured{assert_eq!(b.phase,Phase::Angry);assert_eq!(b.timer,2);}
+                else{assert!(matches!(b.phase,Phase::Seek|Phase::Return|Phase::Inside));}
+            }else{assert_eq!(cold.world.bees.tick,final_colony.tick);}
+            player(&cold,&after_stock,width,foods);
+            assert_eq!(cold.attack_cooldown,0.);
+            assert_eq!(fs::read(&entry.save_path).unwrap(),final_bytes);
+            println!("BEE_MELEE_FIX_COLD_OK case={name} exact_bee_carrier=1 no_replay=1 raw_unchanged=1");
+        }
+    }
+    // BEGIN exact enchanted legacy witness.
+    #[test]
+    fn ordinary_bee_melee_enchanted_legacy(){
+        let root=PathBuf::from(std::env::var_os("TC_BEE_MELEE_ENCHANT_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        fs::write(root.join("bee-melee-disposable.txt"),b"TECHCRAFT BEE MELEE DISPOSABLE 1\n").unwrap();
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let prev=std::env::current_dir().unwrap();std::env::set_current_dir(&root).unwrap();let _cwd=Cwd(prev);
+        use EffectKind::{Weakness,Strength};
+        for (name,weapon,effect,sat,creative,miss,blocked,base,raw) in [
+            ("sharp-wood-negative",Some(ITEM_WOODEN_SWORD),Some((Weakness,1u8)),1.,false,false,false,5.,-3.),
+            ("sharp-wood-strength",Some(ITEM_WOODEN_SWORD),Some((Strength,0)),0.,false,false,false,5.,8.),
+        ]{
+            let mut a=fixture(weapon,effect,sat,creative,miss,blocked);
+            a.survival.inventory.slots[0].as_mut().unwrap().enchants.set(crate::enchant::Enchantment::Sharpness,1);
+            let entry=crate::shell::create_world_entry(&root.join("mundos"),name,197,a.survival.mode.name()).unwrap();
+            assert_eq!(entry.slug,name);a.current_world=Some(entry.clone());
+            let stock=a.survival.inventory.clone();let foods=(10.,sat,3.9);
+            assert_eq!(a.held_stack().unwrap().enchants.level(crate::enchant::Enchantment::Sharpness),1);
+            assert_eq!(attack_damage(a.held_stack(),&a.items),base);
+            assert_eq!(base+a.survival.effects.attack_bonus(),raw);
+            // Native ordinary App frame actually releases the occupant.
+            // No write to phase/position/health and no colony tick call.
+            assert!(!a.mouse_left);a.update(DT);
+            assert_eq!(a.world.bees.tick,1);
+            let b=carrier(&a).unwrap();assert_eq!((b.health,b.phase,b.timer,b.pos),(10.,Phase::Seek,0,EXIT));
+            player(&a,&stock,0,foods);
+            let dist=ray(&a,miss,blocked);
+            assert!(a.save_game(),"initial native save: {}",a.error_message);
+            let initial=fs::read(&entry.save_path).unwrap();
+            fs::write(root.join(format!("{name}-initial.dvxl")),&initial).unwrap();
+            let g=save::game_from_bytes(&initial).unwrap();
+            assert_eq!(g.world.dimension,Dimension::Overworld);
+            assert_eq!(g.world.bees,a.world.bees);
+            assert_eq!(g.player.unwrap().survival.inventory,stock);
+            let hit=!miss&&!blocked;
+            // Enchanted legacy bee-specific item damage intentionally
+            // unchanged. The base includes Sharpness I; no effect offset.
+            let after_hp=if hit{10.-base}else{10.};
+            let width=if hit&&weapon.is_some()&&!creative{1u64}else{0};
+            let mut after_stock=stock.clone();
+            if width==1{let s=after_stock.slots[0].as_mut().unwrap();s.durability=Some(s.durability.unwrap()-1);}
+            a.grabbed=true;a.mouse_left=true;a.particles.clear();
+            // Real held-left native App entry. No direct handler, hurt,
+            // wear, damage application or synthetic combat outcome.
+            a.update(DT);
+            assert_eq!(a.world.bees.tick,2);
+            let actual=carrier(&a);
+            let hp=actual.map_or(0.,|b|b.health);
+            assert_eq!(hp,after_hp);assert_eq!(actual.is_none(),after_hp==0.);
+            if let Some(b)=actual{
+                assert_eq!((b.phase,b.timer,b.pos),(if hit{Phase::Angry}else{Phase::Seek},if hit{0}else{1},EXIT));
+            }
+            player(&a,&after_stock,width,foods);
+            assert_eq!(a.attack_cooldown,if hit{0.6}else{0.});
+            assert_eq!(a.particles.len(),0);
+            println!("BEE_MELEE_ENCHANT_OBSERVED case={name} ray={dist:?} base={base} raw_generic_reference={raw} hp_before=10 hp_after={hp} phase={:?} age_adult=1 generic_route_damage_reference={} attack_cd={} wear_counter={} hunger={} saturation={} exhaustion={} particles={} xp={} drops={} creative={} actual_held_update=1",
+                actual.map(|b|b.phase),if creative{100.}else{raw.max(0.)},a.attack_cooldown,a.survival.use_counter,a.survival.hunger,
+                a.survival.saturation,a.survival.exhaustion,a.particles.len(),a.survival.experience.total,a.drops.len(),u8::from(creative));
+            // Still-held frame: the real angry adult can approach by
+            // its normal 0.1 step, but no second damage/wear/debit.
+            a.update(DT);
+            let final_bee=carrier(&a);
+            assert_eq!(final_bee.map_or(0.,|b|b.health),after_hp);
+            if let Some(b)=final_bee{
+                assert_eq!(b.phase,if hit{Phase::Angry}else{Phase::Seek});
+                assert_eq!(b.timer,if hit{1}else{2});
+                let moved=(b.pos-EXIT).length();
+                if hit&&!creative{assert!((moved-0.1).abs()<0.0001);}
+                else{assert_eq!(b.pos,EXIT);}
+            }else{assert_eq!(a.world.bees.tick,2);}
+            let second_ray=if final_bee.is_some(){
+                assert_eq!(a.world.bees.tick,3);
+                ray(&a,miss,blocked)
+            }else{None};
+            if hit{assert!(a.attack_cooldown>0.&&a.attack_cooldown<0.6);}
+            else{assert_eq!(a.attack_cooldown,0.);}
+            player(&a,&after_stock,width,foods);
+            // visual-abelha-astra queues 12 grains on a lethal hit
+            // (Ambar::hit), emitted by the next ordinary App update.
+            // Nonlethal and no-hit controls must still emit none.
+            let expected_particles=if cfg!(feature="visual-abelha-astra")&&after_hp==0.{12}else{0};
+            println!("BEE_MELEE_ENCHANT_SECOND_PARTICLES case={name} actual={} expected={expected_particles}",a.particles.len());
+            assert_eq!(a.particles.len(),expected_particles);
+            if blocked{assert_eq!(a.world.get_block(WALL),OBSIDIAN);}
+            println!("BEE_MELEE_ENCHANT_COOLDOWN_OK case={name} second_held_no_repeat=1 live_hp_stock_food_exact=1 bee_pos={:?} colony_tick={} second_ray={second_ray:?} target_gone={} particles2={}",final_bee.map(|b|b.pos),a.world.bees.tick,u8::from(final_bee.is_none()),a.particles.len());
+            assert_eq!(fs::read(&entry.save_path).unwrap(),initial);
+            let final_colony=a.world.bees.clone();
+            a.mouse_left=false;a.save_and_title();
+            assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            let final_bytes=fs::read(&entry.save_path).unwrap();assert_ne!(final_bytes,initial);
+            fs::write(root.join(format!("{name}-final.dvxl")),&final_bytes).unwrap();
+            let g=save::game_from_bytes(&final_bytes).unwrap();
+            assert_eq!(g.world.dimension,Dimension::Overworld);
+            assert_eq!(g.world.bees,final_colony);
+            let p=g.player.unwrap();assert_eq!(p.pos,FEET);
+            assert_eq!(p.survival.inventory,after_stock);assert_eq!(food(&p.survival),foods);
+            assert_eq!(p.survival.use_counter,width);
+            drop(a);
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.settings.difficulty=Difficulty::Normal;
+            cold.current_world=Some(entry.clone());
+            cold.load_save_from(&entry.save_path).unwrap();cold.screen=ShellScreen::Playing;
+            assert_eq!(cold.world.bees,final_colony);assert_eq!(carrier(&cold),final_bee);
+            assert_eq!(cold.survival.mode,if creative{GameMode::Creative}else{GameMode::Survival});
+            for k in [Weakness,Strength]{assert_eq!(cold.survival.effects.amplifier(k),
+                effect.filter(|(kind,_)|*kind==k).map(|(_,amp)|amp));}
+            player(&cold,&after_stock,width,foods);
+            assert!(!cold.mouse_left);assert_eq!(cold.attack_cooldown,0.);
+            // Natural idle after genuine cold load cannot replay the attack.
+            // Weather/clock can be freshly sampled by the Overworld here;
+            // it may send a neutral bee home. The durable record was
+            // compared exactly before this frame; do not freeze AI.
+            cold.update(DT);
+            let reopened=carrier(&cold);
+            assert_eq!(reopened.map_or(0.,|b|b.health),after_hp);
+            assert_eq!(reopened.is_none(),final_bee.is_none());
+            if let Some(b)=reopened{
+                assert_eq!(cold.world.bees.tick,final_colony.tick+1);
+                if hit{assert_eq!(b.phase,Phase::Angry);assert_eq!(b.timer,2);}
+                else{assert!(matches!(b.phase,Phase::Seek|Phase::Return|Phase::Inside));}
+            }else{assert_eq!(cold.world.bees.tick,final_colony.tick);}
+            player(&cold,&after_stock,width,foods);
+            assert_eq!(cold.attack_cooldown,0.);
+            assert_eq!(fs::read(&entry.save_path).unwrap(),final_bytes);
+            println!("BEE_MELEE_ENCHANT_COLD_OK case={name} exact_bee_carrier=1 no_replay=1 raw_unchanged=1");
+        }
+    }
+    // END exact enchanted legacy witness.
+}
+// END ordinary bee melee effects and wear diagnostic.
+
+
+// BEGIN ordinary bee corrected melee exact previous reader (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn ordinary_bee_melee_corrected_reader(){
+    use crate::{alchemy::EffectKind::{Weakness,Strength},bee::{HivePose,Phase},block::{AIR,OBSIDIAN,STONE},
+        item::{ITEM_WOODEN_SWORD,ITEM_WOODEN_PICKAXE,ITEM_NETHERITE_AXE,ITEM_STONE}};
+    use std::{fs,path::PathBuf};
+    let root=PathBuf::from(std::env::var_os("TC_BEE_MELEE_ROOT").expect("explicit native witness"));
+    assert_eq!(fs::read(root.join("bee-melee-disposable.txt")).unwrap(),b"TECHCRAFT BEE MELEE DISPOSABLE 1\n");
+    let enchant=PathBuf::from(std::env::var_os("TC_BEE_MELEE_ENCHANT_ROOT").expect("explicit enchanted witness"));
+    assert_eq!(fs::read(enchant.join("bee-melee-disposable.txt")).unwrap(),b"TECHCRAFT BEE MELEE DISPOSABLE 1\n");
+    let items=ItemRegistry::new();let hive=IVec3::new(7,242,9);let support=IVec3::new(7,241,9);
+    let pose=HivePose{nest:false,facing:0,full:false};
+    let feet=Vec3::new(4.5,241.,8.5);let exit=Vec3::new(7.5,242.5,8.5);
+    // Independent expected archive matrix; not derived from producer logs.
+    for (name,weapon,effect,sat,creative,hp,wear,hit,blocked,sharp) in [
+        ("bare-neutral",None,None,0.,false,9.,0u64,true,false,0u8),
+        ("bare-weakness",None,Some((Weakness,0u8)),0.,false,10.,0,false,false,0u8),
+        ("bare-strength",None,Some((Strength,0)),0.,false,6.,0,true,false,0u8),
+        ("wood-neutral",Some(ITEM_WOODEN_SWORD),None,1.,false,6.,1,true,false,0u8),
+        ("wood-weakness-zero",Some(ITEM_WOODEN_SWORD),Some((Weakness,0)),0.,false,10.,0,false,false,0u8),
+        ("wood-weakness-negative",Some(ITEM_WOODEN_SWORD),Some((Weakness,1)),1.,false,10.,0,false,false,0u8),
+        ("wood-strength",Some(ITEM_WOODEN_SWORD),Some((Strength,0)),1.,false,3.,1,true,false,0u8),
+        ("pickaxe-neutral",Some(ITEM_WOODEN_PICKAXE),None,1.,false,8.,1,true,false,0u8),
+        ("miss",Some(ITEM_WOODEN_SWORD),Some((Weakness,0)),1.,false,10.,0,false,false,0u8),
+        ("occluded",Some(ITEM_WOODEN_SWORD),Some((Weakness,0)),1.,false,10.,0,false,true,0u8),
+        ("creative-wood-weakness",Some(ITEM_WOODEN_SWORD),Some((Weakness,0)),1.,true,6.,0,true,false,0u8),
+        ("axe-lethal",Some(ITEM_NETHERITE_AXE),None,1.,false,0.,1,true,false,0u8),
+        ("sharp-wood-negative",Some(ITEM_WOODEN_SWORD),Some((Weakness,1)),1.,false,5.,1,true,false,1u8),
+        ("sharp-wood-strength",Some(ITEM_WOODEN_SWORD),Some((Strength,0)),0.,false,5.,1,true,false,1u8),
+    ]{
+        let root=if sharp==0{&root}else{&enchant};
+        let ip=root.join(format!("{name}-initial.dvxl"));let fp=root.join(format!("{name}-final.dvxl"));
+        let np=root.join("mundos").join(name).join(crate::shell::WORLD_SAVE_FILE);
+        let before=fs::read(&ip).unwrap();let after=fs::read(&fp).unwrap();
+        assert_ne!(before,after);assert_eq!(after,fs::read(&np).unwrap());
+        for (bytes,initial,hp,wear) in [(&before,true,10.,0),(&after,false,hp,wear)]{
+            assert!(bytes.windows(4).any(|x|x==b"BEE2"));
+            let g=save::game_from_bytes(bytes).unwrap();assert_eq!(g.world.dimension,Dimension::Overworld);
+            assert_eq!(g.world.get_block(hive),pose.id());assert_eq!(g.world.get_block(support),STONE);
+            assert_eq!(g.world.get_block(pose.exit(hive)),AIR);
+            if blocked{assert_eq!(g.world.get_block(IVec3::new(6,242,8)),OBSIDIAN);}
+            let c=&g.world.bees;assert!(c.valid(&g.world)&&c.ages.is_empty()&&c.hive_names.is_empty());
+            assert_eq!(c.hives.len(),1);assert_eq!(c.hives[&hive].honey,0);assert_eq!(c.next_id,1);
+            assert_eq!(c.tick,if initial{1}else if hp==0.{2}else{3});
+            assert_eq!(c.bees.len(),if hp==0.{0}else{1});
+            if hp>0.{
+                let b=&c.bees[0];
+                assert_eq!(b.id,0);assert_eq!(b.health,hp);assert_eq!(b.hive,Some(hive));
+                assert_eq!(b.flower,None);assert!(!b.nectar);
+                assert_eq!((b.crop_cooldown,b.fertilized),(0,0));
+                assert_eq!(c.age(b.id),crate::breeding::AnimalAge::Adult);
+                assert_eq!(b.phase,if initial||!hit{Phase::Seek}else{Phase::Angry});
+                assert_eq!(b.timer,if initial{0}else if hit{1}else{2});
+                if !initial&&hit&&!creative{
+                    // Native seek release starts at the exact cell
+                    // center. One native angry 0.1 approach is expected
+                    // behind the first held attack, not a pose estimate.
+                    let delta=Player::new(feet).eye()-exit;
+                    let expected=exit+delta*(0.10/delta.length());
+                    assert_eq!(b.pos,expected);
+                    assert_eq!(b.yaw,(-delta.x).atan2(-delta.z));
+                }else{assert_eq!(b.pos,exit);assert_eq!(b.yaw,0.);}
+            }
+            assert!(g.world.drop_records().is_empty()&&g.world.orb_records().is_empty());
+            let p=g.player.unwrap();assert_eq!(p.pos,feet);
+            assert_eq!(p.survival.mode,if creative{GameMode::Creative}else{GameMode::Survival});
+            assert_eq!(p.survival.health,20.);assert_eq!(p.survival.experience.total,0);
+            assert_eq!((p.survival.hunger,p.survival.saturation,p.survival.exhaustion),(10.,sat,3.9));
+            for k in [Weakness,Strength]{assert_eq!(p.survival.effects.amplifier(k),
+                effect.filter(|(kind,_)|*kind==k).map(|(_,amp)|amp));}
+            assert_eq!(p.survival.effects.amplifier(crate::alchemy::EffectKind::Poison),None);
+            let mut stock=SurvivalState::new().inventory;
+            if let Some(id)=weapon{let mut h=ItemStack::new(&items,id,1);
+                if sharp>0{h.enchants.set(crate::enchant::Enchantment::Sharpness,sharp);}
+                if wear==1{h.durability=Some(h.durability.unwrap()-1);}
+                stock.slots[0]=Some(h);}
+            stock.slots[1]=Some(ItemStack::new(&items,ITEM_STONE,3));
+            assert_eq!(p.survival.inventory,stock);assert_eq!(p.survival.use_counter,wear);
+        }
+        assert_eq!(fs::read(&ip).unwrap(),before);assert_eq!(fs::read(&fp).unwrap(),after);assert_eq!(fs::read(&np).unwrap(),after);
+    }
+    println!("BEE_MELEE_FIX_READER_OK initial_archives=14 final_archives=14 valid_changed=14 exact_bee_carrier=14 native_raw_unchanged=14");
+}
+// END ordinary bee corrected melee exact previous reader.
+
+
+// BEGIN ordinary bee paired exact native reader (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn ordinary_bee_melee_paired_reader(){
+    use crate::{bee::Phase,item::{ITEM_WOODEN_SWORD}};
+    use std::{fs,path::PathBuf};
+    let current=PathBuf::from(std::env::var_os("TC_BEE_MELEE_ROOT").expect("actual corrected archives"));
+    let previous=PathBuf::from(std::env::var_os("TC_BEE_MELEE_BASELINE_ROOT").expect("actual R2 archives"));
+    let ec=PathBuf::from(std::env::var_os("TC_BEE_MELEE_ENCHANT_ROOT").expect("actual current enchanted archives"));
+    let ep=PathBuf::from(std::env::var_os("TC_BEE_MELEE_ENCHANT_BASELINE_ROOT").expect("actual R2 enchanted archives"));
+    for root in [&current,&previous,&ec,&ep]{
+        assert_eq!(fs::read(root.join("bee-melee-disposable.txt")).unwrap(),b"TECHCRAFT BEE MELEE DISPOSABLE 1\n");
+    }
+    let exit=Vec3::new(7.5,242.5,8.5);
+    let items=ItemRegistry::new();
+    // Entire decoded player and colony must be identical after ONLY the
+    // independently expected corrected fields are normalized in memory.
+    // No archive byte or live App/world is changed by this reader.
+    for (name,old_hp,new_hp,no_injury,wear_removed,enchanted) in [
+        ("bare-neutral",9.,9.,false,false,false),
+        ("bare-weakness",9.,10.,true,false,false),
+        ("bare-strength",9.,6.,false,false,false),
+        ("wood-neutral",6.,6.,false,false,false),
+        ("wood-weakness-zero",6.,10.,true,true,false),
+        ("wood-weakness-negative",6.,10.,true,true,false),
+        ("wood-strength",6.,3.,false,false,false),
+        ("pickaxe-neutral",8.,8.,false,false,false),
+        ("miss",10.,10.,false,false,false),
+        ("occluded",10.,10.,false,false,false),
+        ("creative-wood-weakness",6.,6.,false,false,false),
+        ("axe-lethal",0.,0.,false,false,false),
+        ("sharp-wood-negative",5.,5.,false,false,true),
+        ("sharp-wood-strength",5.,5.,false,false,true),
+    ]{
+        let (old_root,new_root)=if enchanted{(&ep,&ec)}else{(&previous,&current)};
+        for stage in ["initial","final"]{
+            let op=old_root.join(format!("{name}-{stage}.dvxl"));
+            let np=new_root.join(format!("{name}-{stage}.dvxl"));
+            let old_raw=fs::read(&op).unwrap();let new_raw=fs::read(&np).unwrap();
+            let old=save::game_from_bytes(&old_raw).unwrap();let new=save::game_from_bytes(&new_raw).unwrap();
+            let final_stage=stage=="final";
+            let (oh,nh)=if final_stage{(old_hp,new_hp)}else{(10.,10.)};
+            assert_eq!(old.world.dimension,Dimension::Overworld);
+            assert_eq!(new.world.dimension,Dimension::Overworld);
+            assert!(old.world.drop_records().is_empty()&&old.world.orb_records().is_empty());
+            assert!(new.world.drop_records().is_empty()&&new.world.orb_records().is_empty());
+            assert!(old.world.bees.valid(&old.world)&&new.world.bees.valid(&new.world));
+            let oldc=&old.world.bees;let newc=&new.world.bees;
+            assert_eq!(oldc.bees.first().map_or(0.,|b|b.health),oh);
+            assert_eq!(newc.bees.first().map_or(0.,|b|b.health),nh);
+            let mut normalized_colony=oldc.clone();
+            if final_stage&&old_hp!=new_hp{
+                let b=&mut normalized_colony.bees[0];
+                b.health=new_hp;
+                if no_injury{
+                    b.phase=Phase::Seek;b.timer=2;b.pos=exit;b.yaw=0.;
+                }
+                assert_ne!(oldc,&normalized_colony);
+            }
+            assert_eq!(&normalized_colony,newc,"{name} {stage}: full colony after only expected correction");
+            let oldp=old.player.unwrap();let newp=new.player.unwrap();
+            let mut normalized_player=oldp.clone();
+            if final_stage&&wear_removed{
+                let h=normalized_player.survival.inventory.slots[0].as_mut().unwrap();
+                assert_eq!(h.item,ITEM_WOODEN_SWORD);
+                let full=ItemStack::new(&items,ITEM_WOODEN_SWORD,1).durability;
+                assert_eq!(h.durability,Some(full.unwrap()-1));
+                h.durability=full;
+                assert_eq!(normalized_player.survival.use_counter,1);
+                normalized_player.survival.use_counter=0;
+                assert_ne!(normalized_player,oldp);
+            }
+            assert_eq!(normalized_player,newp,"{name} {stage}: full player after only expected wear normalization");
+            assert_eq!(fs::read(&op).unwrap(),old_raw);assert_eq!(fs::read(&np).unwrap(),new_raw);
+            if final_stage{
+                assert_eq!(fs::read(old_root.join("mundos").join(name).join(crate::shell::WORLD_SAVE_FILE)).unwrap(),old_raw);
+                assert_eq!(fs::read(new_root.join("mundos").join(name).join(crate::shell::WORLD_SAVE_FILE)).unwrap(),new_raw);
+            }
+        }
+        println!("BEE_MELEE_FIX_PAIRED_NATIVE case={name} complete_player_initial=1 complete_player_final_normalized={wear_removed} complete_colony_final_normalized={} native_raw_unchanged_both=1",old_hp!=new_hp);
+    }
+    println!("BEE_MELEE_FIX_PAIRED_NATIVE_OK exact_player_initial=14 exact_player_final_unchanged=12 normalized_player_final=2 exact_colony_initial=14 exact_colony_final_unchanged=9 normalized_colony_final=5 native_raw_unchanged_both=28");
+}
+// END ordinary bee paired exact native reader.
