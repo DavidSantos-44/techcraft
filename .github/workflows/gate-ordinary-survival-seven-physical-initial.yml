@@ -38,7 +38,11 @@ jobs:
           old="3ecce9da3d61a82839d90a7fda5d48332c11aa3b"
           held="e14c5d53e3e5847249520cbfd80e71f4308b3169"
           proof="71d0e0e5edb8fe17ca63efbe17a3ec7d1a283cf3"
-          assert git("rev-parse","HEAD^").decode().strip()==held
+          r1="2b5dfb1d17c7221e2df22695db26039cc8cf646b"
+          physical_py="qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py"
+          assert git("rev-parse","HEAD^").decode().strip()==r1
+          assert git("rev-parse",r1+"^").decode().strip()==held
+          assert set(git("diff","--name-only",r1,"HEAD").decode().splitlines())=={physical_py,".github/workflows/gate-ordinary-survival-seven-physical-initial.yml","docs/QA-ORDINARY-SURVIVAL-SEVEN-PHYSICAL-INITIAL.md"}
           assert git("rev-parse",held+"^").decode().strip()==pure
           assert git("rev-parse",proof+"^").decode().strip()==pure
           assert git("rev-parse",proof+":qa-trabalho/integracao/ordinary_magma_physical_geometry.rs").strip()==b"6c99ec1edde486f8f2ad96ecac68ac59c7314833"
@@ -59,7 +63,7 @@ jobs:
               "qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py",
           }
           adapter="qa-trabalho/integracao/ordinary_seven_world_menu.py"
-          assert set(git("diff","--name-only",held,"HEAD").decode().splitlines())=={adapter,".github/workflows/gate-ordinary-survival-seven-physical-initial.yml","docs/QA-ORDINARY-SURVIVAL-SEVEN-PHYSICAL-INITIAL.md"}
+          assert set(git("diff","--name-only",held,"HEAD").decode().splitlines())=={adapter,physical_py,".github/workflows/gate-ordinary-survival-seven-physical-initial.yml","docs/QA-ORDINARY-SURVIVAL-SEVEN-PHYSICAL-INITIAL.md"}
           assert set(git("diff","--name-only",pure,"HEAD").decode().splitlines())==paths|new|{adapter}
           assert set(git("diff","--diff-filter=A","--name-only",pure,"HEAD").decode().splitlines())==paths|new
           for p in paths:
@@ -85,7 +89,10 @@ jobs:
           a,b=funcs(old_py),funcs(new_py)
           changed={k for k in a if a[k]!=b[k]}
           assert changed=={"native_order","enter_save","run_session","stage","main"},changed
-          assert set(b)-set(a)=={"foreground_extent","same_rgb_png","menu_geometry","capture_menu","observe_seven","select_rank"}
+          assert set(b)-set(a)=={"foreground_extent","same_rgb_png","menu_geometry","capture_menu","observe_seven","select_rank","describe_refused_frame","preserve_refusal_evidence"}
+          before_r2=funcs(git("show",r1+":"+physical_py).decode("utf-8"))
+          assert set(b)-set(before_r2)=={"describe_refused_frame","preserve_refusal_evidence"}
+          assert {k for k in before_r2 if before_r2[k]!=b[k]}=={"observe_seven"}
           assert all(k in b for k in a)
           # Exact retained R8 keyboard, settings, save, close, guard and
           # actual native readiness policy is not replaced by a new stub.
@@ -140,7 +147,7 @@ jobs:
           else:raise AssertionError("refused observation continued")
           assert trace==[("key",40),("observe",40,1)]
           print("SURV_SEVEN_PURE_CONTROLLER_OK rgb_png_exact=1 down6_up6=12 same_rank_no_key=1 refusal_stops=1 actual_screen=0")
-          print("SURV_SEVEN_PHYSICAL_SOURCE_SCOPE_OK exact_R8_five=5 exact_unchanged_functions="+str(len(a)-len(changed))+" deliberate_changed=5 new_helpers=6 no_runtime_change=1")
+          print("SURV_SEVEN_PHYSICAL_SOURCE_SCOPE_OK exact_R8_five=5 exact_unchanged_functions="+str(len(a)-len(changed))+" deliberate_changed=5 new_helpers=8 no_runtime_change=1")
           PY
           python -m py_compile qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py
       - name: Re-execute exact R8 historical scope in detached disposable worktree
@@ -827,6 +834,45 @@ jobs:
                   for ref in ("current","c1"):
                       n=f"{ref}-{w}x{h}.txt";z.write(evidence/n,n)
           m.self_test(archive)
+          # Diagnostic transport self-test with the exact reviewed native mask,
+          # synthetic RGB only; no actual input or screen claim.
+          import ast,hashlib,json,shutil,stat,struct,tempfile,zlib
+          py=pathlib.Path("qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py").read_text(encoding="utf-8")
+          nodes={n.name:n for n in ast.parse(py).body if isinstance(n,ast.FunctionDef)}
+          ns={"menu7":m,"hashlib":hashlib,"json":json,"shutil":shutil,"stat":stat,"struct":struct,"zlib":zlib}
+          for name in ("plain","write","copy","sha","same_rgb_png","describe_refused_frame","preserve_refusal_evidence"):
+              exec(compile(ast.Module(body=[nodes[name]],type_ignores=[]),name,"exec"),ns)
+          g=m.parse_geometry((evidence/"current-1000x711.txt").read_bytes(),(evidence/"c1-1000x711.txt").read_bytes(),1000,711)
+          f=m._synthetic(g,m.NAMES,0,0,m.direct,1)
+          data=bytearray(f.data)
+          x,y,bits=next(p for p in g.row(0,True).points if p[2]!=m.ALL)
+          m._set(data,f.width,(x,y),(230,100,50))
+          unknown=m.Frame(f.width,f.height,bytes(data),2)
+          data=bytearray(f.data)
+          for xy in m.card_points(f.width,f.height)[0][0]:m._set(data,f.width,xy,(40,60,80))
+          ambiguous=m.Frame(f.width,f.height,bytes(data),3)
+          for frame,reason in ((unknown,"unknown label pixel"),(ambiguous,"world cards ambiguous")):
+              try:m.observe(frame,g,m.NAMES)
+              except m.Refused as err:assert str(err)==reason
+              else:raise AssertionError("invalid synthetic observation admitted")
+          summary=ns["describe_refused_frame"](unknown,g,m.NAMES,"unknown label pixel")
+          assert summary["rows"][0]["unknown_first_24"]==[(x,y,(230,100,50),f"{bits:02x}")]
+          assert summary["rows"][0]["unknown_count"]==1
+          assert ns["describe_refused_frame"](ambiguous,g,m.NAMES,"world cards ambiguous")["card_refusal"]=="world cards ambiguous"
+          with tempfile.TemporaryDirectory() as directory:
+              out=pathlib.Path(directory)/"evidence";out.mkdir();refused=[]
+              cache={id(unknown):ns["same_rgb_png"](unknown),id(ambiguous):ns["same_rgb_png"](ambiguous)}
+              for i in range(32):
+                  frame=ambiguous if i<23 else unknown;reason="world cards ambiguous" if i<23 else "unknown label pixel"
+                  name=f"synthetic-{i}";p=out/(name+".png");ns["write"](p,cache[id(frame)])
+                  refused.append((name,frame,g,ns["sha"](p),(12,35,1000,711),m.NAMES,reason))
+              ns["preserve_refusal_evidence"](out,"synthetic-only",refused)
+              small=out.parent/"world-menu-refusal-evidence"
+              report=json.loads((small/"refusal.json").read_bytes())
+              assert report["reasons"]=={"world cards ambiguous":23,"unknown label pixel":9}
+              assert len(report["records"])==4 and {r["attempt"] for r in report["records"]}=={0,22,23,31}
+              for item in report["records"]:assert (small/item["path"]).read_bytes()==(out/item["path"]).read_bytes()
+          print("SURV_SEVEN_REFUSAL_PURE_OK synthetic_refusal=2 exact_retained_pngs=4 transitions=2 strict_observer=1 actual_screen=0")
           print("SURV_SEVEN_GEOMETRY_PRELIVE_OK exact_native_pairs=6 all_pins=1 no_screen=1")
           PY
           echo 'MAGMA_PHYSICAL_GEOMETRY_PRIOR_EXACT_OK current_c1=6 no_screen_or_app=1'
@@ -935,3 +981,11 @@ jobs:
             ${{ runner.temp }}/surv-physical-initial/evidence/*.png
             ${{ runner.temp }}/surv-physical-initial/evidence/*.txt
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordinary-survival-seven-menu-refusal-small
+          path: |
+            ${{ runner.temp }}/surv-physical-initial/world-menu-refusal-evidence/*.json
+            ${{ runner.temp }}/surv-physical-initial/world-menu-refusal-evidence/*.png
+          if-no-files-found: ignore

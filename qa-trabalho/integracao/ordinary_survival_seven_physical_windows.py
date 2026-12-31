@@ -847,10 +847,92 @@ def capture_menu(h,out,label,geometry_root):
     print(f"SURV_SEVEN_FOREGROUND_RGB_OK label={label} width={w} height={ht} origin={x},{y} sequence={SEQUENCE} rgb_sha={frame.digest} png_sha={sha(path)} one_capture=1",flush=True)
     return frame,geometry,sha(path),(x,y,w,ht)
 
+
+def describe_refused_frame(frame,geometry,names,reason):
+    # Diagnostic-only, never consulted by the acceptance predicate.
+    # Keep exact screen RGB and native mask coordinates, not a learned color.
+    body,gold=menu7.card_points(frame.width,frame.height)
+    report={"sequence":frame.sequence,"rgb_sha":frame.digest,"reason":reason,
+        "native_order":names,"geometry_sha":geometry.digest,
+        "body":[[(x,y,frame.pixel(x,y),menu7.category(frame.pixel(x,y))) for x,y in row] for row in body],
+        "gold":[[(x,y,frame.pixel(x,y)) for x,y in row] for row in gold]}
+    try:
+        selected=menu7.selected_card(frame)
+    except menu7.Refused as err:
+        report["card_refusal"]=str(err);return report
+    report["selected_row"]=selected
+    masks=tuple(geometry.row(i,i==selected) for i in range(6))
+    pixels=[frame.pixel(x,y) for mask in masks for x,y in mask.common]
+    from collections import Counter
+    report["common_total"]=len(pixels)
+    hist=Counter(pixels)
+    report["common_unique"]=len(hist)
+    report["common_top"]=hist.most_common(8)
+    try:
+        fg,bg=menu7.calibrate(pixels)
+    except menu7.Refused as err:
+        report["calibration_refusal"]=str(err);return report
+    report["foreground"]=fg;report["background_max"]=bg
+    rows=[]
+    for i,mask in enumerate(masks):
+        possible=menu7.ALL
+        unknown=[]
+        count=0
+        for x,y,bits in mask.points:
+            rgb=frame.pixel(x,y)
+            try:
+                bit=menu7.classify_bit(rgb,fg,bg)
+            except menu7.Refused:
+                count+=1
+                if len(unknown)<24:unknown.append((x,y,rgb,f"{bits:02x}"))
+                continue
+            possible &= bits if bit else (menu7.ALL ^ bits)
+        rows.append({"row":i,"active":i==selected,"unknown_count":count,
+            "unknown_first_24":unknown,"known_only_candidate_bits":f"{possible:02x}",
+            "expected_offset_0":names[i],"expected_offset_1":names[i+1]})
+    report["rows"]=rows
+    return report
+
+def preserve_refusal_evidence(out,label,refused):
+    # Called only AFTER all 32 observations refused. No screenshot recapture,
+    # mode change, key or retry. Existing full artifact is kept too.
+    assert len(refused)==32
+    target=out.parent/"world-menu-refusal-evidence";target.mkdir()
+    # Last + first, then first/last of each reason newest first. At most
+    # 8 exact already-written captures; total raw PNG <=24MiB regardless of
+    # admitted geometry (including 1920x1080), allowing separate retrieval.
+    picks=[31,0]
+    reasons={}
+    for i,rec in enumerate(refused):
+        reason=rec[-1]
+        reasons.setdefault(reason,[]).append(i)
+    for indices in reversed(tuple(reasons.values())):
+        for i in (indices[0],indices[-1]):
+            if i not in picks:picks.append(i)
+    report={"label":label,"attempts":len(refused),"reasons":{k:len(v) for k,v in reasons.items()},
+            "records":[],"retained_png_bytes":0,"after_terminal_refusal":True}
+    for i in picks[:8]:
+        name,frame,geometry,png,extent,names,reason=refused[i]
+        source=plain(out/(name+".png"));size=source.stat().st_size
+        if report["retained_png_bytes"]+size>24*1024*1024:continue
+        assert sha(source)==png and source.read_bytes()==same_rgb_png(frame)
+        dest=target/source.name;copy(source,dest)
+        assert sha(dest)==png
+        sample=describe_refused_frame(frame,geometry,names,reason)
+        sample.update({"attempt":i,"path":dest.name,"png_sha":png,"png_size":size,"extent":extent})
+        report["records"].append(sample)
+        report["retained_png_bytes"]+=size
+    assert {r["attempt"] for r in report["records"]}>={0,31}
+    raw=(json.dumps(report,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n").encode("utf-8")
+    assert len(raw)<=512*1024 and report["retained_png_bytes"]+len(raw)<25*1024*1024
+    write(target/"refusal.json",raw)
+    print(f"SURV_SEVEN_REFUSAL_EVIDENCE_OK label={label} attempts=32 exact_pngs={len(report['records'])} png_bytes={report['retained_png_bytes']} json_bytes={len(raw)} post_refusal_only=1",flush=True)
+
 def observe_seven(h,root,on,off,env,out,label,geometry_root,step=None,want_rank=None):
     # The only retry here is passive observation, never another key/click.
     # Original R8 Title/Settings transitions proved >6 observed frames;
     # keep the same finite 32-observation bound for one arrow/world entry.
+    refused=[]
     for attempt in range(32):
         name=f"{label}-worlds-{attempt}"
         before=native_order(root,on,off,env,out,name+"-before")
@@ -869,12 +951,14 @@ def observe_seven(h,root,on,off,env,out,label,geometry_root,step=None,want_rank=
             if want_rank is not None:menu7.require(observation.selected_rank==want_rank,"wrong selected rank")
         except menu7.Refused as err:
             print(f"SURV_SEVEN_WORLD_OBSERVATION_REFUSED label={name} sequence={frame.sequence} reason={err}",flush=True)
+            refused.append((name,frame,geometry,png,extent,names,str(err)))
             time.sleep(.5);continue
         masks=tuple(geometry.row(i,i==observation.selected_row) for i in range(6))
         fg,bg=menu7.calibrate([frame.pixel(x,y) for mask in masks for x,y in mask.common])
         transfer="direct" if all(abs(c-menu7.direct(v)*255)<=1 for c,v in zip(fg,(.98,.97,.92))) else "srgb"
         print(f"SURV_SEVEN_WORLD_OBSERVATION_OK label={name} offset={observation.offset} row={observation.selected_row} rank={observation.selected_rank} sequence={observation.sequence} native_six_names=1 current_c1_order=1 calibration={fg[0]},{fg[1]},{fg[2]} transfer={transfer} bg_bound={bg} png_sha={png} rgb_sha={observation.digest}",flush=True)
         return observation,before
+    preserve_refusal_evidence(out,label,refused)
     raise AssertionError(("actual seven-world observation not proved; no further input",label))
 
 def select_rank(h,root,on,off,env,out,label,geometry_root,observation,order,target_rank):
