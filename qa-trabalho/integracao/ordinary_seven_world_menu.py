@@ -22,6 +22,7 @@ PINS = {
     (1000, 700): "cb38fce82851c599d26422dccacbfd4a8bae9d4fa28c83c57f213a949440ee09",
     (1016, 731): "52ce8ec581c8606dd69a73e9f3f1062eaebd7764a5bf2267d800682b704d8032",
     (1920, 1080): "c498cf62027071ab0d538284f88ef7d10bb7f15ebeae952a3ef6bd4dc145a59e",
+    (1000, 711): "2e525e91ab5928d951b6018e675a79f39206ce7d3d597b1a961ec742fa2cb846",
 }
 ALL = (1 << len(NAMES)) - 1
 TAGS = tuple(f"ROW{row}-A{active}" for row in range(6) for active in range(2))
@@ -390,8 +391,8 @@ def self_test(archive):
                     data=bytearray(f.data);_set(data,w,row.common[0],(40,60,80))
                     _refuses(lambda:observe(Frame(w,h,bytes(data),2),g,order))
                     nrefused+=4
-    assert (nframes,ntrans,nrows,nrefused)==(240,40,420,1095),(nframes,ntrans,nrows,nrefused)
-    print(f"SEVEN_MENU_PURE_OK sizes=5 synthetic_frames={nframes} one_step_arrivals={ntrans} row_templates={nrows} refused={nrefused} actual_screen=0")
+    assert (nframes,ntrans,nrows,nrefused)==(288,48,504,1314),(nframes,ntrans,nrows,nrefused)
+    print(f"SEVEN_MENU_PURE_OK sizes=6 synthetic_frames={nframes} one_step_arrivals={ntrans} row_templates={nrows} refused={nrefused} actual_screen=0")
 
 
 if __name__ == "__main__":

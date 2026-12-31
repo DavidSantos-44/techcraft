@@ -36,7 +36,13 @@ jobs:
           pure="476d4a5ce2f4127e9d57d81024e1ca863d65c92f"
           shared="0f7a6a2c7fec62d6a93d963c54a4d909b57cd9ea"
           old="3ecce9da3d61a82839d90a7fda5d48332c11aa3b"
-          assert git("rev-parse","HEAD^").decode().strip()==pure
+          held="e14c5d53e3e5847249520cbfd80e71f4308b3169"
+          proof="71d0e0e5edb8fe17ca63efbe17a3ec7d1a283cf3"
+          assert git("rev-parse","HEAD^").decode().strip()==held
+          assert git("rev-parse",held+"^").decode().strip()==pure
+          assert git("rev-parse",proof+"^").decode().strip()==pure
+          assert git("rev-parse",proof+":qa-trabalho/integracao/ordinary_magma_physical_geometry.rs").strip()==b"6c99ec1edde486f8f2ad96ecac68ac59c7314833"
+          assert git("rev-parse",proof+":.github/workflows/gate-ordinary-seven-world-menu-geometry-1000x711.yml").strip()==b"e3bbd3569cd2f8e77497413f3613c48cbd92d82d"
           assert git("rev-parse",pure+"^").decode().strip()==shared
           assert git("rev-parse",old+"^").decode().strip()=="e59314e3a7a60faaea8992afd9974f3181165603"
           paths={
@@ -52,12 +58,26 @@ jobs:
               "qa-trabalho/integracao/ordinary_survival_seven_physical_native.rs",
               "qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py",
           }
-          assert set(git("diff","--name-only",pure,"HEAD").decode().splitlines())==paths|new
+          adapter="qa-trabalho/integracao/ordinary_seven_world_menu.py"
+          assert set(git("diff","--name-only",held,"HEAD").decode().splitlines())=={adapter,".github/workflows/gate-ordinary-survival-seven-physical-initial.yml","docs/QA-ORDINARY-SURVIVAL-SEVEN-PHYSICAL-INITIAL.md"}
+          assert set(git("diff","--name-only",pure,"HEAD").decode().splitlines())==paths|new|{adapter}
           assert set(git("diff","--diff-filter=A","--name-only",pure,"HEAD").decode().splitlines())==paths|new
           for p in paths:
               assert git("show","HEAD:"+p)==git("show",old+":"+p),p
-          for p in ("jogo/src/render/mod.rs","jogo/src/drops.rs","jogo/src/render/aldeia.rs","jogo/src/shell.rs","jogo/src/hud.rs","jogo/src/perf.rs","qa-trabalho/integracao/ordinary_magma_physical_geometry.rs","qa-trabalho/integracao/ordinary_seven_world_menu.py"):
+          for p in ("jogo/src/render/mod.rs","jogo/src/drops.rs","jogo/src/render/aldeia.rs","jogo/src/shell.rs","jogo/src/hud.rs","jogo/src/perf.rs","qa-trabalho/integracao/ordinary_magma_physical_geometry.rs"):
               assert git("show","HEAD:"+p)==git("show",pure+":"+p),p
+          original=git("show",pure+":"+adapter)
+          marker=b'    (1920, 1080): "c498cf62027071ab0d538284f88ef7d10bb7f15ebeae952a3ef6bd4dc145a59e",'
+          pairs=[
+              (marker,marker+b'\n    (1000, 711): "2e525e91ab5928d951b6018e675a79f39206ce7d3d597b1a961ec742fa2cb846",'),
+              (b"(240,40,420,1095)",b"(288,48,504,1314)"),
+              (b"sizes=5 synthetic_frames",b"sizes=6 synthetic_frames"),
+          ]
+          for old_bytes,new_bytes in pairs:
+              assert original.count(old_bytes)==1
+              original=original.replace(old_bytes,new_bytes,1)
+          assert git("show","HEAD:"+adapter)==original
+          print("SURV_SEVEN_CLIENT_PIN_SCOPE_OK exact_proof_source=1 prior_five_intact=1 new_1000x711_only=1 six_size_selftest_counts=1")
           old_py=git("show",old+":qa-trabalho/integracao/ordinary_survival_physical_windows.py").decode("utf-8")
           new_py=git("show","HEAD:qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py").decode("utf-8")
           def funcs(text):
