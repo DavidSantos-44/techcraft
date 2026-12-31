@@ -1,0 +1,187 @@
+name: Isolated native menu geometry proof for R8 observed client 1000x711
+on:
+  push:
+    branches: [dot/qa-ordinary-seven-menu-geometry-1000x711]
+permissions:
+  contents: read
+jobs:
+  geometry:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      TEXTURAS_MINECRAFT: 'off'
+      DADOS_MINECRAFT: 'off'
+      SONS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact isolated geometry-only source and prior
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 476d4a5ce2f4127e9d57d81024e1ca863d65c92f
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/gate-ordinary-seven-world-menu-geometry-1000x711.yml
+          git diff --exit-code HEAD^ HEAD -- jogo qa-trabalho docs
+          test "$(git rev-parse HEAD:qa-trabalho/integracao/ordinary_magma_physical_geometry.rs)" = 6c99ec1edde486f8f2ad96ecac68ac59c7314833
+          test "$(git rev-parse HEAD:qa-trabalho/integracao/ordinary_seven_world_menu.py)" = 75229914b874b2866f1d2118e79aa2ee614c468b
+          test "$(git rev-parse HEAD:jogo/src/perf.rs)" = 7d41266a9414b4eeb3c2fc8cf3296bd04da5db31
+          test "$(git rev-parse HEAD:jogo/src/shell.rs)" = d2ef98a984334b2458e695f1a5bc2f02e035e6ad
+          test "$(git rev-parse HEAD:jogo/src/hud.rs)" = 6fa1bd814158e235a2c192ace18d79b76a0fc029
+          git worktree add --detach "$RUNNER_TEMP/geometry-c1" c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C "$RUNNER_TEMP/geometry-c1" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git rev-parse c1a911cecaddf2100b9d3c090b7474e89445091d:jogo/src/perf.rs)" = 7d41266a9414b4eeb3c2fc8cf3296bd04da5db31
+          test "$(git rev-parse c1a911cecaddf2100b9d3c090b7474e89445091d:jogo/src/shell.rs)" = d2ef98a984334b2458e695f1a5bc2f02e035e6ad
+          test "$(git rev-parse c1a911cecaddf2100b9d3c090b7474e89445091d:jogo/src/hud.rs)" = 5d22a13ca34d892c0bdd3292a2a602199c3b2693
+          mkdir -p "$RUNNER_TEMP/geometry-evidence" "$RUNNER_TEMP/geometry-empty-java" "$RUNNER_TEMP/geometry-empty-appdata"
+          mkdir -p jogo/examples "$RUNNER_TEMP/geometry-c1/jogo/examples"
+          test ! -e jogo/examples/ordinary_magma_physical_geometry.rs
+          test ! -e "$RUNNER_TEMP/geometry-c1/jogo/examples/ordinary_magma_physical_geometry.rs"
+          cp qa-trabalho/integracao/ordinary_magma_physical_geometry.rs jogo/examples/
+          cp qa-trabalho/integracao/ordinary_magma_physical_geometry.rs "$RUNNER_TEMP/geometry-c1/jogo/examples/"
+          cmp jogo/examples/ordinary_magma_physical_geometry.rs "$RUNNER_TEMP/geometry-c1/jogo/examples/ordinary_magma_physical_geometry.rs"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux compile dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Build and execute native current and exact prior geometry only
+        run: |
+          set -euo pipefail
+          export MINECRAFT_HOME="$(cygpath -w "$RUNNER_TEMP/geometry-empty-java" 2>/dev/null || printf '%s' "$RUNNER_TEMP/geometry-empty-java")"
+          export APPDATA="$(cygpath -w "$RUNNER_TEMP/geometry-empty-appdata" 2>/dev/null || printf '%s' "$RUNNER_TEMP/geometry-empty-appdata")"
+          evidence="$RUNNER_TEMP/geometry-evidence"
+          # R1 actual current self-test succeeded identically on both OS.
+          # The only stderr was this exact assets-off native INFO record.
+          # Do not ignore any other message or any nonzero success exit.
+          check_stderr() {
+            python - "$1" "$2" <<'PY'
+          import pathlib, re, sys
+          raw = pathlib.Path(sys.argv[1]).read_bytes()
+          msg = raw.decode("utf-8", errors="strict")
+          info = r"\[unix=[0-9]+ \+[0-9]+\.[0-9]{3}s\] \[INFO\] texturas externas: desligadas pelo ambiente; usando arte procedural\n"
+          panic = (r"\nthread 'main'(?: \([0-9]+\))? panicked at examples[/\\]ordinary_magma_physical_geometry\.rs:242:5:\n"
+                   r"unsupported native client size\n"
+                   r"note: run with \x60RUST_BACKTRACE=1\x60 environment variable to display a backtrace\n")
+          if sys.argv[2] == "positive":
+              pattern = info
+          elif sys.argv[2] == "refusal":
+              pattern = info + panic
+          else:
+              raise AssertionError("explicit stderr mode")
+          if not re.fullmatch(pattern, msg):
+              sys.stderr.write("Unexpected native witness stderr, unmodified bytes follow:\n" + repr(raw) + "\n")
+              raise AssertionError("native witness exact stderr policy")
+          print("MAGMA_GEOMETRY_STDERR_EXACT_OK mode=" + sys.argv[2])
+          PY
+          }
+          run_positive() {
+            local stdout="$1" stderr="$2"; shift 2
+            if ! "$p" "$@" > "$stdout" 2> "$stderr"; then
+              cat "$stderr"; tail -n 30 "$stdout"; return 1
+            fi
+            if ! check_stderr "$stderr" positive; then
+              cat "$stderr"; tail -n 30 "$stdout"; return 1
+            fi
+          }
+          for ref in current c1; do
+            if [ "$ref" = current ]; then root="$PWD"; else root="$RUNNER_TEMP/geometry-c1"; fi
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/geometry-target-$ref"
+            cargo build --locked --manifest-path "$root/jogo/Cargo.toml" --no-default-features --features main-consolidada --example ordinary_magma_physical_geometry 2>&1 | tee "$evidence/$ref-build.log"
+            p="$CARGO_TARGET_DIR/debug/examples/ordinary_magma_physical_geometry"
+            if [ "$RUNNER_OS" = Windows ]; then p="$p.exe"; fi
+            run_positive "$evidence/$ref-self-test.log" "$evidence/$ref-self-test.stderr" self-test
+            if [ "$ref" = current ]; then
+              python - "$evidence/$ref-self-test.log" <<'PY'
+          import hashlib, pathlib, sys
+          raw = pathlib.Path(sys.argv[1]).read_bytes()
+          digest = hashlib.sha256(raw).hexdigest()
+          print(f"MAGMA_GEOMETRY_SELF_TEST_RAW_SHA256 size={len(raw)} sha={digest}", flush=True)
+          assert len(raw) == 11025 and digest == "d99cb4d281d9c8295d10fb3b6ce947840a7f3adad4349fce0c724401cf2c4888"
+          PY
+            fi
+            test "$(grep -c '^MAGMA_PHYSICAL_GEOMETRY_OK ' "$evidence/$ref-self-test.log")" -eq 5
+            for wh in 800x600 1024x768 1000x700 1016x731 1920x1080 1000x711; do
+              w="${wh%x*}"; h="${wh#*x}"
+              run_positive "$evidence/$ref-$wh.txt" "$evidence/$ref-$wh.stderr" ui "$w" "$h"
+              grep -Fx "MAGMA_PHYSICAL_GEOMETRY_OK width=$w height=$h no_screen_or_app=1" "$evidence/$ref-$wh.txt"
+              test "$(grep -c '^MAGMA_GEOMETRY_GLYPH_OK ' "$evidence/$ref-$wh.txt")" -eq 13
+              grep -q '^MAGMA_GEOMETRY_HEART_OK .*hp_states=21 .*creative_scene_unknown=1' "$evidence/$ref-$wh.txt"
+            done
+            if RUST_BACKTRACE=0 "$p" ui 640 480 > "$evidence/$ref-refusal.txt" 2> "$evidence/$ref-refusal.stderr"; then
+              echo 'unsupported size was accepted'; cat "$evidence/$ref-refusal.stderr"; exit 1
+            else
+              status=$?
+              test "$status" -eq 101 || { cat "$evidence/$ref-refusal.stderr"; exit 1; }
+            fi
+            check_stderr "$evidence/$ref-refusal.stderr" refusal
+            grep -q 'unsupported native client size' "$evidence/$ref-refusal.stderr"
+            test ! -s "$evidence/$ref-refusal.txt"
+          done
+          cmp "$evidence/current-self-test.log" "$evidence/c1-self-test.log"
+          for wh in 800x600 1024x768 1000x700 1016x731 1920x1080 1000x711; do
+            cmp "$evidence/current-$wh.txt" "$evidence/c1-$wh.txt"
+            sha256sum "$evidence/current-$wh.txt"
+          done
+          # Proof only: independent same native current/c1 bytes. The live
+          # adapter remains unchanged and refuses this size until pin review.
+          python -B - "$evidence" <<'PY'
+          import hashlib, pathlib, sys
+          sys.path.insert(0,str(pathlib.Path("qa-trabalho/integracao").resolve()))
+          import ordinary_seven_world_menu as m
+          evidence=pathlib.Path(sys.argv[1])
+          for w,h in m.PINS:
+              a=(evidence/f"current-{w}x{h}.txt").read_bytes()
+              b=(evidence/f"c1-{w}x{h}.txt").read_bytes()
+              m.parse_geometry(a,b,w,h)
+          a=(evidence/"current-1000x711.txt").read_bytes()
+          b=(evidence/"c1-1000x711.txt").read_bytes()
+          assert (1000,711) not in m.PINS and a==b
+          m._refuses(lambda:m.parse_geometry(a,b,1000,711))
+          digest=hashlib.sha256(b).hexdigest()
+          # Local proof-only process, no live caller or committed pin edit.
+          m.PINS[1000,711]=digest
+          g=m.parse_geometry(a,b,1000,711)
+          assert len(g.masks)==12
+          n=0
+          for order in (m.NAMES,tuple(reversed(m.NAMES))):
+              for transfer in (m.direct,m.srgb):
+                  for off in (0,1):
+                      for row in range(6):
+                          f=m._synthetic(g,order,off,row,transfer,n)
+                          o=m.observe(f,g,order)
+                          assert (o.offset,o.selected_rank,o.labels)==(off,off+row,order[off:off+6])
+                          n+=1
+          assert n==48
+          del m.PINS[1000,711]
+          m._refuses(lambda:m.parse_geometry(a,b,1000,711))
+          print(f"SEVEN_MENU_GEOMETRY_1000X711_PROOF_OK bytes={len(a)} sha256={digest} exact_current_c1=1 old_five_pins=5 masks=12 synthetic_frames=48 live_refused=1")
+          PY
+          echo 'MAGMA_PHYSICAL_GEOMETRY_PRIOR_EXACT_OK current_c1=6 no_screen_or_app=1'
+      - name: Display exact witness output on failed gate
+        if: failure()
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/geometry-evidence"
+          if [ -d "$evidence" ]; then
+            for f in "$evidence"/*.stderr "$evidence"/*-self-test.log "$evidence"/*-refusal.txt; do
+              if [ -f "$f" ]; then printf '\n--- %s ---\n' "$f"; cat "$f"; fi
+            done
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seven-menu-native-geometry-1000x711-${{ matrix.os }}
+          path: ${{ runner.temp }}/geometry-evidence
+          if-no-files-found: warn
