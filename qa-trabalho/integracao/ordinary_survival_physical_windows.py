@@ -616,7 +616,7 @@ def enc(color,srgb):
     return tuple(round(255*c) for c in color)
 def delta(a,b):return max(abs(x-y) for x,y in zip(a,b))
 
-def settings_observe(h,on,env,out,label,wanted_row,wanted_value,attempts=4):
+def settings_observe(h,on,env,out,label,wanted_row,wanted_value,attempts=32):
     rows,diff,_,_=geometry(h,on,env)
     points=[(x,y) for _,x,y in rows]+[(x,y) for x,y,_ in diff]
     for attempt in range(attempts):
@@ -723,8 +723,9 @@ def set_difficulty(h,root,on,env,out,label,wanted):
     print(f"SURV_PHYSICAL_SETTINGS_TITLE_ARRIVAL_OK label={label} row=0 native_glyph=1 after_one_click=1",flush=True)
     for row in range(1,10):
         key(h,40)
-        if row in (4,9):settings_observe(h,on,env,out,f"{label}-row-{row}",row,current)
+        settings_observe(h,on,env,out,f"{label}-row-{row}",row,current)
         assert cfg_value(root)==current
+        print(f"SURV_PHYSICAL_SETTINGS_ROW_OK label={label} row={row} value={current} native_glyph=1 unchanged_cfg=1 one_arrow=1",flush=True)
     while current!=wanted:
         a=DIFFICULTIES.index(current);b=DIFFICULTIES.index(wanted)
         direction=1 if (b-a)%4<=2 else -1
