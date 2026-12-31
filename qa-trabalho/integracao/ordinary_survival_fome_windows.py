@@ -43,11 +43,52 @@ def no_death(p,h,stdout,seconds):
     assert p.poll() is None and r8.u.GetForegroundWindow()==h
     assert DEATH not in r8.read(stdout)
 
+# First actual Windows run (52892111091) observed six ambiguous frames
+# for ~8 s after one physical Title Enter. R8's accepted first entries
+# needed a passive retry, and the separate seven-world run showed an
+# unresolved presentation change after ~23 s. Cause is not established.
+# Allow only passive observation up to the exact older card/diamond
+# predicate. Never submit another key or lower its RGB requirements.
+def observe_worlds_passive(p,h,out,label):
+    start=time.monotonic()
+    attempts=[]
+    for attempt in range(32):
+        assert p.poll() is None and r8.u.GetForegroundWindow()==h
+        path=out/(f"{label}-worlds-ready-{attempt}.png")
+        digest,selected=r8.screenshot(h,path,menu=True,readiness=True)
+        assert p.poll() is None and r8.u.GetForegroundWindow()==h
+        attempts.append((path,digest))
+        print(f"FOME_PHYSICAL_WORLDS_PASSIVE phase={label} attempt={attempt} selected={selected} elapsed_s={time.monotonic()-start:.3f} sha={digest}",flush=True)
+        if selected is not None:
+            print(f"COMPOSITE_PHYSICAL_WORLDS_READY selected={selected} six_cards_exact=1 gold_diamond=1 sha={digest} attempt={attempt}",flush=True)
+            return
+        time.sleep(.5)
+    # A failed full gate already keeps every frame in the original
+    # artifact. Also upload a small exact-byte subset for diagnosis:
+    # title immediately before Enter, earliest/prior-budget/middle/
+    # final samples; no conversion, derived pixels, or game writes.
+    dest=out/"worlds-diagnostic";dest.mkdir()
+    title=max(out.glob(label+"-before-play-title-*.png"),
+              key=lambda x:int(x.stem.rsplit("-",1)[1]))
+    picked=[(title,r8.sha(title))]+[attempts[i] for i in (0,5,15,31)]
+    rows=[]
+    for path,digest in picked:
+        assert r8.sha(path)==digest
+        r8.copy(path,dest/path.name)
+        size=path.stat().st_size
+        assert r8.sha(dest/path.name)==digest
+        rows.append(f"{path.name} {size} {digest}")
+    total=sum(path.stat().st_size for path,_ in picked)
+    assert total<16*1024*1024,("unexpected diagnostic size",total)
+    r8.write(dest/"sha256.txt",("\n".join(rows)+"\n").encode("utf-8"))
+    print(f"FOME_PHYSICAL_WORLDS_DIAGNOSTIC_OK phase={label} captures=5 exact_png_bytes=1 total={total} attempts=32 no_more_input=1",flush=True)
+    raise AssertionError(f"actual Worlds presentation ambiguous: {label}; no further input")
+
 def enter(p,h,root,stdout,out,label,on,env,hard):
     before=r8.save_map(root);offset=len(r8.read(stdout))
     path=root/"mundos"/SLUG/"mundo.dvxl"
     r8.observe_title(h,out,label+"-before-play",0)
-    r8.physical_play_enter_once(h);r8.observe_worlds(h,out,label)
+    r8.physical_play_enter_once(h);observe_worlds_passive(p,h,out,label)
     order=r8.native_order(root,on,env,out,label);rank=order.index(ROW)
     _,selected=r8.screenshot(h,out/(label+"-menu-before.png"),menu=True)
     if selected!=rank:r8.click_world_row(h,rank)

@@ -34,11 +34,16 @@ jobs:
           import ast,pathlib,subprocess
           def git(*a):return subprocess.check_output(["git",*a])
           parent="3ecce9da3d61a82839d90a7fda5d48332c11aa3b"
+          r1="cf5bfadf8246fd99acbe581dbbedf8cd42c83535"
           f=".github/workflows/gate-ordinary-survival-fome-physical-gameplay.yml"
           p="qa-trabalho/integracao/ordinary_survival_fome_windows.py"
           r="qa-trabalho/integracao/ordinary_survival_fome_native.rs"
           old=".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml"
-          assert git("rev-parse","HEAD^").decode().strip()==parent
+          assert git("rev-parse","HEAD^").decode().strip()==r1
+          assert git("rev-parse",r1+"^").decode().strip()==parent
+          assert set(git("diff","--name-only",r1,"HEAD").decode().splitlines())=={f,p,"docs/QA-ORDINARY-SURVIVAL-FOME-PHYSICAL-GAMEPLAY.md"}
+          assert git("rev-parse","HEAD:"+r).decode().strip()=="b2ce78bf414374d14367cbce553948d41aebfb6e"
+          assert git("show","HEAD:"+r)==git("show",r1+":"+r)
           assert set(git("diff","--name-only",parent,"HEAD").decode().splitlines())=={f,p,r,"docs/QA-ORDINARY-SURVIVAL-FOME-PHYSICAL-GAMEPLAY.md"}
           exact={
               old:"fb6a936eb0ca60bddfe85c8f8155b8f674bda599",
@@ -67,7 +72,7 @@ jobs:
           # wrappers perform native keyboard/mouse and native save only.
           assert all(token not in py for token in ("SendInput(", "write_bytes(", "mundo.dvxl).write", "open(\"wb\"", "tick_with_starvation", "on_player_death(", "respawn_player("))
           assert all(token not in pathlib.Path(r).read_text(encoding="utf-8") for token in ("fs::write(", "set_block_", ".hurt(", "tick_with_starvation(", "respawn_player("))
-          print("FOME_PHYSICAL_SCOPE_OK exact_r8_parent=1 exact_author_reader_build_pristine=1 runtime_launcher_unchanged=1 test_only=1")
+          print("FOME_PHYSICAL_SCOPE_OK exact_r1_parent=1 exact_r8_antecedent=1 exact_author_reader_build_pristine=1 runtime_launcher_unchanged=1 test_only=1")
           PY
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -338,6 +343,9 @@ jobs:
           assert Counter(archives)=={p:1 for p in phases}
           assert sum(x.startswith("SURV_PHYSICAL_SETTINGS_TITLE_CLICK_OK ") for x in lines)==7
           assert sum(x.startswith("SURV_PHYSICAL_SETTINGS_TITLE_ARRIVAL_OK ") for x in lines)==7
+          assert sum(x.startswith("COMPOSITE_PHYSICAL_WORLDS_READY selected=") for x in lines)==7
+          assert sum(x.startswith("FOME_PHYSICAL_WORLDS_PASSIVE ") and " selected=None " not in x for x in lines)==7
+          assert sum(x.startswith("COMPOSITE_PHYSICAL_TITLE_ENTER_OK ") for x in lines)==7
           assert sum(x.startswith("FOME_PHYSICAL_DEATH_READY selected=0 ") for x in lines)==2
           assert sum(x.startswith("FOME_PHYSICAL_DEATH_READY selected=1 ") for x in lines)==1
           print("FOME_PHYSICAL_RECEIPTS_OK settings=7 rows=63 saves=7 archives=7 death_ready=3 exact_unique=1")
@@ -374,3 +382,10 @@ jobs:
             ${{ runner.temp }}/surv-physical-fome/evidence/*.png
             ${{ runner.temp }}/surv-physical-fome/evidence/*.txt
           if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordinary-fome-worlds-observer-compact-failure
+          path: ${{ runner.temp }}/surv-physical-fome/evidence/worlds-diagnostic/*
+          if-no-files-found: ignore
