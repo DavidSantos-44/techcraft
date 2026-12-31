@@ -29362,3 +29362,280 @@ fn hay_native_actual_app_place_mine_land_and_archive(){
 
 #[cfg(all(test,feature="visual-tartaruga-astra",feature="visual-allay-astra",feature="visual-axolotl-astra",feature="visual-lula-astra",feature="visual-sapo-astra",feature="visual-golfinho-astra",feature="visual-abelha-astra",feature="visual-raposa-astra",feature="visual-urso-polar-astra",feature="visual-coelho-astra"))]
 mod approved_visual_186_198;
+
+
+// BEGIN ordinary shulker zero/negative melee diagnostic (test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_shulker_melee_diagnostic {
+    use super::*;
+    use crate::{alchemy::EffectKind,block::{AIR,OBSIDIAN,PURPUR_BLOCK},item::{ItemId,ITEM_WOODEN_SWORD,ITEM_IRON_SWORD,ITEM_STONE},shell::Difficulty};
+    use std::{fs,path::PathBuf};
+    const FEET:Vec3=Vec3{x:4.5,y:241.,z:8.5};
+    const MARK:IVec3=IVec3{x:7,y:241,z:8};
+    const SUPPORT:IVec3=IVec3{x:7,y:240,z:8};
+    const WALL:IVec3=IVec3{x:6,y:242,z:8};
+    const DT:f32=0.05;
+
+    fn fixture(weapon:Option<ItemId>,weak:Option<u8>,sat:f32,miss:bool,blocked:bool)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;
+        a.world=World::new(197);
+        a.inactive.clear();
+        a.swap_to_dimension(Dimension::Final);
+        assert_eq!(a.world.dimension,Dimension::Final);
+        // Authored defeated-dragon progression to isolate a legitimate
+        // native End carrier, not a simulation of the dragon encounter.
+        a.endgame.boss_defeated=true;
+        a.endgame.boss=None;
+        a.world.generate_area(ChunkPos::new(0,0),1);
+        for x in 2..=13{for z in 2..=13{for y in 240..=247{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==240{PURPUR_BLOCK}else{AIR});
+        }}}
+        if blocked{
+            for y in 241..=243{a.world.set_block_quiet(IVec3::new(6,y,8),OBSIDIAN);}
+        }
+        a.world.relight_chunk(ChunkPos::new(0,0));
+        a.player=Player::new(FEET);a.spawn=FEET;a.world_spawn=FEET;
+        a.was_on_ground=true;a.fall_peak_y=FEET.y;
+        let delta=Vec3::new(7.5,241.5,8.5)-a.player.eye();
+        a.player.yaw=(-delta.x).atan2(-delta.z);
+        a.player.pitch=delta.y.atan2(delta.x.hypot(delta.z));
+        if miss{a.player.yaw=0.;a.player.pitch=0.;}
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.survival.health=20.;a.survival.hunger=10.;a.survival.saturation=sat;a.survival.exhaustion=3.9;
+        if let Some(amp)=weak{a.survival.effects.apply(EffectKind::Weakness,amp,90.);}
+        if let Some(id)=weapon{a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,id,1));}
+        a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_STONE,3));
+        a.settings.difficulty=Difficulty::Normal;
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.keys.clear();
+        a.eco=None;a.eco_texto=None;a.mobs.clear();a.drops.clear();a.orbs.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();
+        assert!(a.current_world.is_none()&&a.shulker_session.is_none()&&!a.ui_open);
+        assert!(a.endgame.shulkers.guards.is_empty()&&a.endgame.shulkers.bolts.is_empty());
+        assert!(a.world.is_resident(MARK)&&a.world.is_resident(SUPPORT));
+        assert_eq!(a.world.get_block(MARK),AIR);assert_eq!(a.world.get_block(SUPPORT),PURPUR_BLOCK);
+        // Native grounded registration: no injected attack, synthetic HP,
+        // modified equipment or precomputed result.
+        assert!(a.endgame.shulkers.register(&a.world,MARK));
+        assert_eq!(a.endgame.shulkers.guards[0].health,crate::shulker::HP);
+        assert_eq!(a.endgame.shulkers.guards[0].pos,MARK);
+        assert_eq!(a.endgame.shulkers.guards[0].attached,IVec3::new(0,-1,0));
+        assert!(a.endgame.shulkers.guards[0].is_closed());
+        a
+    }
+    fn food(s:&SurvivalState)->(f32,f32,f32){(s.hunger,s.saturation,s.exhaustion)}
+    fn record(a:&App)->crate::shulker::SentryRecord{
+        assert_eq!(a.endgame.shulkers.guards.len(),1);
+        assert!(a.endgame.shulkers.bolts.is_empty());
+        let r=a.endgame.shulkers.records().next().unwrap();
+        assert_eq!((r.marker,r.dy,r.side,r.sequence),(MARK,0,0,0));
+        let g=&a.endgame.shulkers.guards[0];
+        assert_eq!((g.pos,g.attached,g.health),(MARK,IVec3::new(0,-1,0),r.health));
+        assert_eq!(a.world.get_block(MARK),AIR);assert_eq!(a.world.get_block(SUPPORT),PURPUR_BLOCK);
+        r
+    }
+    fn ray(a:&App,miss:bool,blocked:bool)->Option<f32>{
+        use crate::endgame::ray_hit_aabb;
+        let eye=a.player.eye();let dir=a.player.look_dir();
+        let hit=ray_hit_aabb(a.endgame.shulkers.guards[0].bounds(),eye,dir,3.);
+        if miss{assert!(hit.is_none());return None;}
+        let dist=hit.expect("actual native shulker AABB");
+        assert!(dist>0.&&dist<3.);
+        let block=crate::raycast::raycast_collision(&a.world,eye,dir,3.);
+        if blocked{
+            let b=block.expect("actual closer collision");
+            assert_eq!(a.world.get_block(b.block),OBSIDIAN);assert!(b.distance<=dist);
+        }else{
+            assert!(!block.is_some_and(|b|b.distance<=dist));
+            assert!(!nearest_mob_hit(&a.mobs,eye,dir,3.8).is_some_and(|(_,m)|m<=dist));
+        }
+        Some(dist)
+    }
+    fn live(a:&App,hp:f32,cooldown:u16,aimed:bool,stock:&Inventory,uses:u64,foods:(f32,f32,f32)){
+        let r=record(a);assert_eq!((r.health,r.cooldown),(hp,cooldown));
+        assert_eq!(!a.endgame.shulkers.guards[0].is_closed(),aimed);
+        assert_eq!(a.player.pos,FEET);
+        assert_eq!(a.survival.health,20.);
+        assert_eq!(&a.survival.inventory,stock);assert_eq!(food(&a.survival),foods);
+        assert_eq!(a.survival.use_counter,uses);
+        assert!(a.drops.is_empty()&&a.orbs.is_empty());assert_eq!(a.survival.experience.total,0);
+        assert!(a.survival.effects.amplifier(EffectKind::Levitation).is_none());
+    }
+    #[test]
+    fn ordinary_shulker_melee_native_observed(){
+        let root=PathBuf::from(std::env::var_os("TC_SHULKER_MELEE_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        fs::write(root.join("shulker-melee-disposable.txt"),b"TECHCRAFT SHULKER MELEE DISPOSABLE 1\n").unwrap();
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let prev=std::env::current_dir().unwrap();std::env::set_current_dir(&root).unwrap();let _cwd=Cwd(prev);
+        for (name,weapon,weak,sat,miss,blocked,raw) in [
+            ("bare-negative",None,Some(0u8),0.,false,false,-3.),
+            ("wood-negative",Some(ITEM_WOODEN_SWORD),Some(1),1.,false,false,-4.),
+            ("wood-zero-empty-sat",Some(ITEM_WOODEN_SWORD),Some(0),0.,false,false,0.),
+            ("wood-zero-one-sat",Some(ITEM_WOODEN_SWORD),Some(0),1.,false,false,0.),
+            ("wood-positive",Some(ITEM_WOODEN_SWORD),None,1.,false,false,4.),
+            ("iron-weak-positive",Some(ITEM_IRON_SWORD),Some(0),1.,false,false,2.),
+            ("miss",Some(ITEM_WOODEN_SWORD),Some(0),1.,true,false,0.),
+            ("occluded",Some(ITEM_WOODEN_SWORD),Some(0),1.,false,true,0.),
+        ]{
+            let mut a=fixture(weapon,weak,sat,miss,blocked);
+            let entry=crate::shell::create_world_entry(&root.join("mundos"),name,197,GameMode::Survival.name()).unwrap();
+            assert_eq!(entry.slug,name);a.current_world=Some(entry.clone());
+            let stock=a.survival.inventory.clone();let foods=(10.,sat,3.9);
+            assert_eq!(food(&a.survival),foods);
+            if let Some(s)=a.held_stack(){assert!(s.enchants.is_empty());}
+            let base=attack_damage(a.held_stack(),&a.items);
+            assert_eq!(base,weapon.map_or(1.,|id|if id==ITEM_WOODEN_SWORD{4.}else{6.}));
+            assert_eq!(a.survival.effects.attack_bonus(),weak.map_or(0.,|v|-4.*(f32::from(v)+1.)));
+            assert_eq!(base+a.survival.effects.attack_bonus(),raw);
+            // One real idle native update opens the shell if sight permits.
+            // This records engine-owned aim/cooldown before the first hit.
+            assert!(!a.mouse_left);a.update(DT);
+            let initial_cd=if blocked{20}else{19};
+            live(&a,30.,initial_cd,!blocked,&stock,0,foods);
+            let dist=ray(&a,miss,blocked);
+            assert!(a.save_game(),"initial native save: {}",a.error_message);
+            let initial=fs::read(&entry.save_path).unwrap();
+            fs::write(root.join(format!("{name}-initial.dvxl")),&initial).unwrap();
+            let g=save::game_from_bytes(&initial).unwrap();
+            assert_eq!(g.world.dimension,Dimension::Final);
+            assert_eq!(g.endgame.shulkers.records().collect::<Vec<_>>(),vec![record(&a)]);
+            assert_eq!(g.player.unwrap().survival.inventory,stock);
+            let hit=!miss&&!blocked;let after_hp=if hit{30.-raw.max(0.)}else{30.};
+            let width=if hit&&weapon.is_some(){1u64}else{0};
+            let mut after_stock=stock.clone();
+            if width==1{let s=after_stock.slots[0].as_mut().unwrap();s.durability=Some(s.durability.unwrap()-1);}
+            let after_food=if hit{(if sat==0.{9.}else{10.},0.,0.)}else{foods};
+            let first_cd=if blocked{20}else{18};let second_cd=if blocked{20}else{17};
+            a.grabbed=true;a.mouse_left=true;a.particles.clear();
+            // Real regular held-left App frame. Do not call the attack
+            // handler, apply_shulker_hit, Sentry::hurt, or wear directly.
+            a.update(DT);
+            let guard=&a.endgame.shulkers.guards[0];
+            println!("SHULKER_MELEE_NATIVE_OBSERVED case={name} ray={dist:?} base={base} raw={raw} hp_before=30 hp_after={} aimed={} peek={} guard_cd={} attack_cd={} wear_counter={} hunger={} saturation={} exhaustion={} particles={} xp={} drops={} actual_held_update=1",
+                guard.health,!guard.is_closed(),guard.peek,record(&a).cooldown,a.attack_cooldown,a.survival.use_counter,
+                a.survival.hunger,a.survival.saturation,a.survival.exhaustion,a.particles.len(),a.survival.experience.total,a.drops.len());
+            live(&a,after_hp,first_cd,!blocked,&after_stock,width,after_food);
+            if hit{assert_eq!(a.attack_cooldown,0.4);assert_eq!(a.particles.len(),0);}
+            else{assert_eq!(a.attack_cooldown,0.);}
+            a.update(DT);
+            live(&a,after_hp,second_cd,!blocked,&after_stock,width,after_food);
+            if hit{assert!(a.attack_cooldown>0.&&a.attack_cooldown<0.4);}
+            else{assert_eq!(a.attack_cooldown,0.);}
+            if blocked{assert_eq!(a.world.get_block(WALL),OBSIDIAN);}
+            println!("SHULKER_MELEE_NATIVE_COOLDOWN_OK case={name} second_held_no_repeat=1 live_hp_stock_food_exact=1");
+            assert_eq!(fs::read(&entry.save_path).unwrap(),initial);
+            let final_record=record(&a);
+            a.mouse_left=false;a.save_and_title();
+            assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            let final_bytes=fs::read(&entry.save_path).unwrap();assert_ne!(final_bytes,initial);
+            fs::write(root.join(format!("{name}-final.dvxl")),&final_bytes).unwrap();
+            let g=save::game_from_bytes(&final_bytes).unwrap();
+            assert_eq!(g.world.dimension,Dimension::Final);
+            assert_eq!(g.endgame.shulkers.records().collect::<Vec<_>>(),vec![final_record]);
+            // aimed/peek are not serialized; the ordinary reader restores
+            // the closed shell and durable cooldown and then evolves it.
+            assert!(g.endgame.shulkers.guards[0].is_closed());
+            assert_eq!(g.endgame.shulkers.guards[0].peek,0.);
+            let p=g.player.unwrap();assert_eq!(p.pos,FEET);
+            assert_eq!(p.survival.inventory,after_stock);assert_eq!(food(&p.survival),after_food);
+            assert_eq!(p.survival.use_counter,width);
+            drop(a);
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.settings.difficulty=Difficulty::Normal;
+            cold.current_world=Some(entry.clone());
+            cold.load_save_from(&entry.save_path).unwrap();cold.screen=ShellScreen::Playing;
+            assert_eq!(record(&cold),final_record);assert!(cold.endgame.shulkers.guards[0].is_closed());
+            assert_eq!(cold.endgame.shulkers.guards[0].peek,0.);
+            assert_eq!(cold.survival.effects.amplifier(EffectKind::Weakness),weak);
+            live(&cold,after_hp,second_cd,false,&after_stock,width,after_food);
+            assert!(!cold.mouse_left);assert_eq!(cold.attack_cooldown,0.);
+            cold.update(DT);
+            live(&cold,after_hp,if blocked{20}else{16},!blocked,&after_stock,width,after_food);
+            assert_eq!(cold.attack_cooldown,0.);
+            assert_eq!(fs::read(&entry.save_path).unwrap(),final_bytes);
+            println!("SHULKER_MELEE_NATIVE_COLD_OK case={name} native_archive_and_next_frame_exact=1 transient_aim_rederived=1 no_replay=1 raw_unchanged=1");
+        }
+    }
+    #[test]
+    fn ordinary_shulker_melee_native_creative_control(){
+        let root=PathBuf::from(std::env::var_os("TC_SHULKER_MELEE_ROOT").expect("explicit disposable root"));
+        assert_eq!(fs::read(root.join("shulker-melee-disposable.txt")).unwrap(),b"TECHCRAFT SHULKER MELEE DISPOSABLE 1\n");
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let prev=std::env::current_dir().unwrap();std::env::set_current_dir(root).unwrap();let _cwd=Cwd(prev);
+        let mut a=fixture(Some(ITEM_WOODEN_SWORD),Some(0),1.,false,false);
+        a.survival.mode=GameMode::Creative;
+        let dist=ray(&a,false,false).unwrap();
+        let stock=a.survival.inventory.clone();let foods=food(&a.survival);
+        a.mouse_left=true;
+        a.update(DT);
+        let r=record(&a);
+        assert_eq!(r.health,0.);assert_eq!(a.attack_cooldown,0.4);
+        assert_eq!(a.survival.inventory,stock);assert_eq!(food(&a.survival),foods);
+        assert_eq!(a.survival.use_counter,0);
+        assert_eq!(a.orbs.iter().map(|o|o.amount).sum::<u32>()+a.survival.experience.total,crate::shulker::PLAYER_DEATH_XP);
+        println!("SHULKER_MELEE_CREATIVE_CONTROL_OK actual_ray={dist} native_creative_kill=1 no_wear_food_debit=1 xp_conserved=1");
+    }
+}
+// END ordinary shulker zero/negative melee diagnostic.
+
+
+// BEGIN ordinary shulker melee exact previous reader (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn ordinary_shulker_melee_previous_reader(){
+    use crate::{alchemy::EffectKind,block::{AIR,OBSIDIAN,PURPUR_BLOCK},item::{ITEM_WOODEN_SWORD,ITEM_IRON_SWORD,ITEM_STONE}};
+    use std::{fs,path::PathBuf};
+    let root=PathBuf::from(std::env::var_os("TC_SHULKER_MELEE_ROOT").expect("explicit native witness"));
+    assert_eq!(fs::read(root.join("shulker-melee-disposable.txt")).unwrap(),b"TECHCRAFT SHULKER MELEE DISPOSABLE 1\n");
+    let items=ItemRegistry::new();let mark=IVec3::new(7,241,8);let support=IVec3::new(7,240,8);
+    // Independent expected archive values, not parsed candidate output.
+    for (name,weapon,weak,sat,hp,uses,food_final,blocked) in [
+        ("bare-negative",None,Some(0u8),0.,30.,0u64,(9.,0.,0.),false),
+        ("wood-negative",Some(ITEM_WOODEN_SWORD),Some(1),1.,30.,1,(10.,0.,0.),false),
+        ("wood-zero-empty-sat",Some(ITEM_WOODEN_SWORD),Some(0),0.,30.,1,(9.,0.,0.),false),
+        ("wood-zero-one-sat",Some(ITEM_WOODEN_SWORD),Some(0),1.,30.,1,(10.,0.,0.),false),
+        ("wood-positive",Some(ITEM_WOODEN_SWORD),None,1.,26.,1,(10.,0.,0.),false),
+        ("iron-weak-positive",Some(ITEM_IRON_SWORD),Some(0),1.,28.,1,(10.,0.,0.),false),
+        ("miss",Some(ITEM_WOODEN_SWORD),Some(0),1.,30.,0,(10.,1.,3.9),false),
+        ("occluded",Some(ITEM_WOODEN_SWORD),Some(0),1.,30.,0,(10.,1.,3.9),true),
+    ]{
+        let ip=root.join(format!("{name}-initial.dvxl"));let fp=root.join(format!("{name}-final.dvxl"));
+        let np=root.join("mundos").join(name).join(crate::shell::WORLD_SAVE_FILE);
+        let before=fs::read(&ip).unwrap();let after=fs::read(&fp).unwrap();
+        assert_ne!(before,after);assert_eq!(after,fs::read(&np).unwrap());
+        for (bytes,hp,cooldown,wear,foods) in [
+            (&before,30.,if blocked{20}else{19},0,(10.,sat,3.9)),
+            (&after,hp,if blocked{20}else{17},uses,food_final),
+        ]{
+            let g=save::game_from_bytes(bytes).unwrap();
+            assert_eq!(g.world.dimension,Dimension::Final);
+            assert_eq!(g.world.get_block(mark),AIR);assert_eq!(g.world.get_block(support),PURPUR_BLOCK);
+            assert_eq!(g.endgame.shulkers.records().collect::<Vec<_>>(),vec![crate::shulker::SentryRecord{
+                marker:mark,dy:0,side:0,health:hp,cooldown,sequence:0}]);
+            let guard=&g.endgame.shulkers.guards[0];
+            assert!(guard.is_closed());assert_eq!(guard.peek,0.);
+            assert_eq!(guard.pos,mark);assert_eq!(guard.attached,IVec3::new(0,-1,0));
+            if blocked{assert_eq!(g.world.get_block(IVec3::new(6,242,8)),OBSIDIAN);}
+            assert!(g.endgame.shulkers.bolts.is_empty()&&g.world.drop_records().is_empty()&&g.world.orb_records().is_empty());
+            let p=g.player.unwrap();assert_eq!(p.pos,Vec3::new(4.5,241.,8.5));
+            assert_eq!(p.survival.mode,GameMode::Survival);assert_eq!(p.survival.health,20.);
+            assert_eq!((p.survival.hunger,p.survival.saturation,p.survival.exhaustion),foods);
+            assert_eq!(p.survival.effects.amplifier(EffectKind::Weakness),weak);
+            assert_eq!(p.survival.effects.amplifier(EffectKind::Levitation),None);
+            let mut stock=SurvivalState::new().inventory;
+            if let Some(id)=weapon{
+                let mut h=ItemStack::new(&items,id,1);
+                if wear==1{h.durability=Some(h.durability.unwrap()-1);}
+                stock.slots[0]=Some(h);
+            }
+            stock.slots[1]=Some(ItemStack::new(&items,ITEM_STONE,3));
+            assert_eq!(p.survival.inventory,stock);assert_eq!(p.survival.use_counter,wear);
+            assert_eq!(p.survival.experience.total,0);
+        }
+        assert_eq!(fs::read(&ip).unwrap(),before);assert_eq!(fs::read(&fp).unwrap(),after);assert_eq!(fs::read(&np).unwrap(),after);
+    }
+    println!("SHULKER_MELEE_NATIVE_PREVIOUS_READER_OK initial_archives=8 final_archives=8 valid_changed=8 stock_hp_effect_food_exact=1 durable_guard_exact=8 native_raw_unchanged=8");
+}
+// END ordinary shulker melee exact previous reader.
