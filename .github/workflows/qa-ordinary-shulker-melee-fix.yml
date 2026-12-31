@@ -1,0 +1,273 @@
+name: Ordinary shulker zero and negative melee correction
+on:
+  push:
+    branches: ['dot/qa-ordinary-shulker-melee-fix']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  correction:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Linux native build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-shulker-melee-fix
+      - name: Exact production one-condition scope against diagnostic parent
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 6919fecd9a1a593cb3c616d5c9c96d2700965ee7
+          test "$(git rev-parse HEAD^^)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          python - <<'PY'
+          import subprocess
+          def git(*args):return subprocess.check_output(["git",*args])
+          p="jogo/src/render/mod.rs"
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={p,".github/workflows/qa-ordinary-shulker-melee-fix.yml","docs/QA-ORDINARY-SHULKER-MELEE-FIX.md"}
+          old=git("show","HEAD^:"+p);new=git("show","HEAD:"+p)
+          oldmark=b"\n\n// BEGIN ordinary shulker zero/negative melee diagnostic (test only)."
+          newmark=b"\n\n// BEGIN ordinary shulker zero/negative melee correction (test only)."
+          assert old.count(oldmark)==new.count(newmark)==1
+          oldbody=old.split(oldmark,1)[0];newbody=new.split(newmark,1)[0]
+          before=b"                self.apply_shulker_player_hit(i, damage, false);\n                if self.survival.mode==GameMode::Survival {"
+          after=b"                self.apply_shulker_player_hit(i, damage, false);\n                if self.survival.mode==GameMode::Survival && !(damage<=0. && self.held_stack().map_or(true,|s|s.enchants.is_empty())) {"
+          assert oldbody.count(before)==1 and newbody==oldbody.replace(before,after)
+          old_suffix=old[len(oldbody):];new_suffix=new[len(newbody):]
+          fstart=b"    fn fixture(";fend=b"    #[test]\n    fn ordinary_shulker_melee_native_"
+          def fixture(s):
+              a=s.index(fstart);b=s.index(fend,a);return s[a:b]
+          assert fixture(old_suffix)==fixture(new_suffix)
+          cstart=b"    #[test]\n    fn ordinary_shulker_melee_native_creative_control()"
+          cend=b"        println!(\"SHULKER_MELEE_CREATIVE_CONTROL_OK "
+          def creative(s):
+              a=s.index(cstart);b=s.index(cend,a);return s[a:s.index(b"\n    }\n",b)+7]
+          assert creative(old_suffix)==creative(new_suffix)
+          assert b'#[cfg(all(test,feature="render"))]\nmod ordinary_shulker_melee_correction' in new_suffix
+          assert b'#[cfg(all(test,feature="render"))]\n#[test]\nfn ordinary_shulker_melee_corrected_reader' in new_suffix
+          assert b'#[cfg(all(test,feature="render"))]\n#[test]\nfn ordinary_shulker_melee_paired_reader' in new_suffix
+          assert new_suffix.count(b"// BEGIN exact enchanted legacy scope witness (test only).")==1
+          assert new_suffix.count(b"// END exact enchanted legacy scope witness.")==1
+          assert all(x not in new_suffix for x in (b'.attack_shulker(',b'.apply_shulker_hit(',b'.apply_shulker_player_hit(',b'.hurt(',b'.break_tick(',b'.damage_held_on_melee_hit('))
+          assert git("rev-parse","HEAD^:"+p).strip()==b"36439b08bbf86cdc347c5a619c9d901ca64d1e68"
+          assert git("rev-parse","HEAD^^:"+p).strip()==b"33c16a7e5950ce3b7e64eb9aad9d066ec1d34c45"
+          assert git("rev-parse","HEAD:.github/workflows/qa-ordinary-shulker-melee-diagnostic.yml").strip()==b"011742299fad91b7d725c5cc28ef8060c3cf1c07"
+          assert git("rev-parse","HEAD:docs/QA-ORDINARY-SHULKER-MELEE-DIAGNOSTIC.md").strip()==b"013d38786bc6a2d8d3974ccd6723f14dd8a81d78"
+          exact={
+              "jogo/Cargo.toml":"1b4b23f1f19d5fe1418e8cfebce9551c60d24a9b",
+              "jogo/src/shulker.rs":"f4981156cd3519e38299905c9197c1d52cbbf233",
+              "jogo/src/endgame.rs":"dfe6ba3657516c1f4db2303a732f213b12a317ef",
+              "jogo/src/raycast.rs":"00e78db156f5c44eeeb33dab5964499a7bc0f1b6",
+              "jogo/src/alchemy.rs":"99fc92f34ddc82206be2def63c1e7753700311f2",
+              "jogo/src/item.rs":"3ff7e6ada755e0e496c36317d775c3c0ace4f500",
+              "jogo/src/save.rs":"4c51d10710c3f0dfd4df94e8e9cc66160a149f54",
+              "jogo/src/survival.rs":"ecdd29c90ec3683112c35f63227b256f9e2c7da2"}
+          for path,sha in exact.items():assert git("rev-parse","HEAD:"+path).strip().decode()==sha
+          print("SHULKER_MELEE_FIX_SCOPE_OK one_production_condition=1 fixture_creative_unchanged=1 exact_other_runtime_sources=8")
+          PY
+      - name: Reproduce actual unchanged diagnostic on detached exact parent
+        run: |
+          set -euo pipefail
+          previous="$RUNNER_TEMP/shulker-melee-baseline-tree"
+          git worktree add --detach "$previous" 6919fecd9a1a593cb3c616d5c9c96d2700965ee7
+          test "$(git -C "$previous" rev-parse HEAD)" = 6919fecd9a1a593cb3c616d5c9c96d2700965ee7
+          test -z "$(git -C "$previous" status --porcelain)"
+          export TC_SHULKER_MELEE_ROOT="$RUNNER_TEMP/shulker-melee-baseline"
+          (cd "$previous/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_diagnostic::ordinary_shulker_melee_native_observed -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/shulker-melee-baseline.log"
+          test "$(grep -c 'SHULKER_MELEE_NATIVE_OBSERVED case=' "$RUNNER_TEMP/shulker-melee-baseline.log")" = 8
+          test "$(grep -c 'SHULKER_MELEE_NATIVE_COOLDOWN_OK case=' "$RUNNER_TEMP/shulker-melee-baseline.log")" = 8
+          test "$(grep -c 'SHULKER_MELEE_NATIVE_COLD_OK case=' "$RUNNER_TEMP/shulker-melee-baseline.log")" = 8
+          (cd "$previous/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_diagnostic::ordinary_shulker_melee_native_creative_control -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/shulker-melee-baseline-creative.log"
+          grep -Fq 'native_creative_kill=1 no_wear_food_debit=1 xp_conserved=1' "$RUNNER_TEMP/shulker-melee-baseline-creative.log"
+          (cd "$previous/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_previous_reader -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/shulker-melee-baseline-reader.log"
+          grep -Fq 'SHULKER_MELEE_NATIVE_PREVIOUS_READER_OK initial_archives=8 final_archives=8 valid_changed=8 stock_hp_effect_food_exact=1 durable_guard_exact=8 native_raw_unchanged=8' "$RUNNER_TEMP/shulker-melee-baseline-reader.log"
+          git -C "$previous" diff --exit-code
+      - name: Exact test-only enchanted native control on old production
+        run: |
+          set -euo pipefail
+          export TC_SHULKER_MELEE_BASELINE_TREE="$RUNNER_TEMP/shulker-melee-baseline-tree"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          p="jogo/src/render/mod.rs"
+          start=b"    // BEGIN exact enchanted legacy scope witness (test only).\n"
+          end=b"    // END exact enchanted legacy scope witness.\n"
+          slot=b"}\n// END ordinary shulker zero/negative melee diagnostic."
+          candidate=subprocess.check_output(["git","show","HEAD:"+p])
+          assert candidate.count(start)==candidate.count(end)==1
+          fixture=start+candidate.split(start,1)[1].split(end,1)[0]+end
+          prior=os.environ["TC_SHULKER_MELEE_BASELINE_TREE"]
+          old=subprocess.check_output(["git","-C",prior,"show","HEAD:"+p])
+          dst=Path(prior)/p
+          assert old.count(slot)==1
+          raw=old.replace(slot,fixture+slot,1)
+          dst.write_bytes(raw)
+          assert dst.read_bytes()==raw and raw.replace(fixture,b"",1)==old
+          PY
+          export TC_SHULKER_MELEE_ENCHANT_ROOT="$RUNNER_TEMP/shulker-melee-enchant-baseline"
+          (cd "$TC_SHULKER_MELEE_BASELINE_TREE/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_diagnostic::ordinary_shulker_melee_enchanted_control -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/shulker-melee-enchant-baseline.log"
+          for tag in OBSERVED COOLDOWN_OK SAVE_OK COLD_OK; do
+            test "$(grep -c "SHULKER_MELEE_ENCHANT_$tag case=" "$RUNNER_TEMP/shulker-melee-enchant-baseline.log")" = 2
+          done
+      - name: Actual native corrected held-left and eight SaveTitle cold reopens
+        run: |
+          set -euo pipefail
+          export TC_SHULKER_MELEE_ROOT="$RUNNER_TEMP/shulker-melee-native"
+          export TC_SHULKER_MELEE_BASELINE_ROOT="$RUNNER_TEMP/shulker-melee-baseline"
+          export TC_SHULKER_MELEE_ENCHANT_ROOT="$RUNNER_TEMP/shulker-melee-enchant-native"
+          export TC_SHULKER_MELEE_ENCHANT_BASELINE_ROOT="$RUNNER_TEMP/shulker-melee-enchant-baseline"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_correction::ordinary_shulker_melee_native_corrected -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/shulker-melee-native.log"
+          for tag in OBSERVED COOLDOWN_OK COLD_OK; do
+            test "$(grep -c "SHULKER_MELEE_NATIVE_$tag case=" "$RUNNER_TEMP/shulker-melee-native.log")" = 8
+          done
+          test "$(grep -c 'SHULKER_MELEE_FIX_SAVE_OK case=' "$RUNNER_TEMP/shulker-melee-native.log")" = 8
+          for name in bare-negative wood-negative wood-zero-empty-sat wood-zero-one-sat wood-positive iron-weak-positive miss occluded; do
+            grep -Fq "SHULKER_MELEE_FIX_SAVE_OK case=$name actual_save_title=1 archive_changed=1" "$RUNNER_TEMP/shulker-melee-native.log"
+            grep -Fq "SHULKER_MELEE_NATIVE_COLD_OK case=$name native_archive_and_next_frame_exact=1 transient_aim_rederived=1 no_replay=1 raw_unchanged=1" "$RUNNER_TEMP/shulker-melee-native.log"
+          done
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_correction::ordinary_shulker_melee_native_creative_control -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/shulker-melee-native-creative.log"
+          grep -Fq 'native_creative_kill=1 no_wear_food_debit=1 xp_conserved=1' "$RUNNER_TEMP/shulker-melee-native-creative.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_correction::ordinary_shulker_melee_enchanted_control -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/shulker-melee-enchant-native.log"
+          for tag in OBSERVED COOLDOWN_OK SAVE_OK COLD_OK; do
+            test "$(grep -c "SHULKER_MELEE_ENCHANT_$tag case=" "$RUNNER_TEMP/shulker-melee-enchant-native.log")" = 2
+          done
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_corrected_reader -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/shulker-melee-current-reader.log"
+          grep -Fq 'SHULKER_MELEE_FIX_READER_OK initial_archives=8 final_archives=8 valid_changed=8 stock_hp_effect_food_exact=1 durable_guard_exact=8 native_raw_unchanged=8' "$RUNNER_TEMP/shulker-melee-current-reader.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_paired_reader -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/shulker-melee-current-paired-reader.log"
+          grep -Fq 'SHULKER_MELEE_FIX_PAIRED_NATIVE_OK exact_player_initial=10 exact_player_final_unchanged=6 normalized_player_final=4 exact_guard_both=20 native_raw_unchanged_both=20' "$RUNNER_TEMP/shulker-melee-current-paired-reader.log"
+      - name: Compare actual native observations and raw archive bytes
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee "$RUNNER_TEMP/shulker-melee-pairs.log"
+          import os,pathlib,re,hashlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          expected={
+              "bare-negative":(-3,30,False,0,(9.,0.,0.),(10.,0.,3.9)),
+              "wood-negative":(-4,30,False,1,(10.,0.,0.),(10.,1.,3.9)),
+              "wood-zero-empty-sat":(0,30,False,1,(9.,0.,0.),(10.,0.,3.9)),
+              "wood-zero-one-sat":(0,30,False,1,(10.,0.,0.),(10.,1.,3.9)),
+              "wood-positive":(4,26,False,1,(10.,0.,0.),(10.,0.,0.)),
+              "iron-weak-positive":(2,28,False,1,(10.,0.,0.),(10.,0.,0.)),
+              "miss":(0,30,False,0,(10.,1.,3.9),(10.,1.,3.9)),
+              "occluded":(0,30,False,0,(10.,1.,3.9),(10.,1.,3.9)),
+              "sharp-wood-negative":(-3,30,True,1,(10.,0.,0.),(10.,0.,0.)),
+              "sharp-iron-zero":(0,30,True,1,(9.,0.,0.),(9.,0.,0.))}
+          changed=set(list(expected)[:4])
+          def receipts(path,tag,names):
+              out={}
+              for line in path.read_bytes().decode("utf-8",errors="strict").splitlines():
+                  m=re.search(r"(?:^|\s)SHULKER_MELEE_"+tag+r"_OBSERVED (case=\S+ .* actual_held_update=1)$",line)
+                  if m is None:continue
+                  pairs=[part.split("=",1) for part in m.group(1).split()]
+                  fields=dict(pairs);assert len(fields)==len(pairs)
+                  assert set(fields)=={"case","ray","base","raw","hp_before","hp_after","aimed","peek","guard_cd","attack_cd","wear_counter","hunger","saturation","exhaustion","particles","xp","drops","actual_held_update"}
+                  name=fields.pop("case");assert name not in out;out[name]=fields
+              assert set(out)==set(names),out.keys();return out
+          initial_equal=unaffected_equal=0
+          for ench in (False,True):
+              tag="ENCHANT" if ench else "NATIVE"
+              pre="shulker-melee-"+("enchant-" if ench else "")
+              names=[name for name,data in expected.items() if data[2]==ench]
+              before=receipts(root/(pre+"baseline.log"),tag,names)
+              after=receipts(root/(pre+"native.log"),tag,names)
+              for name in names:
+                  raw,hp,_,wear,oldfood,newfood=expected[name]
+                  a,b=before[name].copy(),after[name].copy()
+                  assert float(a["raw"])==float(b["raw"])==raw
+                  assert float(a["hp_before"])==float(b["hp_before"])==30
+                  assert float(a["hp_after"])==float(b["hp_after"])==hp
+                  assert int(a.pop("wear_counter"))==wear
+                  assert int(b.pop("wear_counter"))==(0 if name in changed else wear)
+                  assert tuple(float(a.pop(k)) for k in ("hunger","saturation","exhaustion"))==oldfood
+                  assert tuple(float(b.pop(k)) for k in ("hunger","saturation","exhaustion"))==newfood
+                  assert a==b,(name,a,b)
+                  for stage in ("initial","final"):
+                      p=f"{name}-{stage}.dvxl";x=(root/(pre+"baseline")/p).read_bytes();y=(root/(pre+"native")/p).read_bytes()
+                      assert x and y;same=x==y
+                      if stage=="initial":initial_equal+=same
+                      elif name in changed:assert not same,(name,stage)
+                      else:unaffected_equal+=same
+                      print(f"SHULKER_MELEE_FIX_RAW_PAIR case={name} stage={stage} equal={int(same)} prior_sha256={hashlib.sha256(x).hexdigest()} current_sha256={hashlib.sha256(y).hexdigest()}")
+                  print(f"SHULKER_MELEE_FIX_OBSERVATION_PAIR_OK case={name} raw={raw} hp={hp} debit_changed={int(name in changed)} other_measured_fields_equal=1")
+          print(f"SHULKER_MELEE_FIX_PAIRS_OK corrected=4 unchanged_plain=4 unchanged_enchanted=2 initial_raw_equal={initial_equal}/10 unaffected_final_raw_equal={unaffected_equal}/6")
+          PY
+      - name: Detached exact c1 reader of both actual ordinary archive cohorts
+        run: |
+          set -euo pipefail
+          prior="$RUNNER_TEMP/shulker-melee-prior"
+          git worktree add --detach "$prior" c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C "$prior" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          export TC_SHULKER_MELEE_PRIOR="$prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          p="jogo/src/render/mod.rs"
+          marker=b"\n\n// BEGIN ordinary shulker corrected melee exact previous reader (test only)."
+          candidate=subprocess.check_output(["git","show","HEAD:"+p])
+          assert candidate.count(marker)==1
+          fixture=marker+candidate.split(marker,1)[1]
+          prior=os.environ["TC_SHULKER_MELEE_PRIOR"]
+          old=subprocess.check_output(["git","-C",prior,"show","HEAD:"+p])
+          dst=Path(prior)/p;dst.write_bytes(old+fixture)
+          assert dst.read_bytes()==old+fixture
+          PY
+          export TC_SHULKER_MELEE_ROOT="$RUNNER_TEMP/shulker-melee-native"
+          export TC_SHULKER_MELEE_BASELINE_ROOT="$RUNNER_TEMP/shulker-melee-baseline"
+          export TC_SHULKER_MELEE_ENCHANT_ROOT="$RUNNER_TEMP/shulker-melee-enchant-native"
+          export TC_SHULKER_MELEE_ENCHANT_BASELINE_ROOT="$RUNNER_TEMP/shulker-melee-enchant-baseline"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_corrected_reader -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/shulker-melee-prior-reader.log"
+          grep -Fq 'SHULKER_MELEE_FIX_READER_OK initial_archives=8 final_archives=8 valid_changed=8 stock_hp_effect_food_exact=1 durable_guard_exact=8 native_raw_unchanged=8' "$RUNNER_TEMP/shulker-melee-prior-reader.log"
+          (cd "$prior/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_shulker_melee_paired_reader -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/shulker-melee-prior-paired-reader.log"
+          grep -Fq 'SHULKER_MELEE_FIX_PAIRED_NATIVE_OK exact_player_initial=10 exact_player_final_unchanged=6 normalized_player_final=4 exact_guard_both=20 native_raw_unchanged_both=20' "$RUNNER_TEMP/shulker-melee-prior-paired-reader.log"
+      - name: Original shulker native App and engine controls unchanged
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::dot_shulker_app -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/shulker-melee-existing-app.log"
+          grep -Fq 'test result: ok. 3 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/shulker-melee-existing-app.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib shulker::tests -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/shulker-melee-existing-engine.log"
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/shulker-melee-existing-engine.log"
+      - name: Existing native survival, save and shulker inventory controls
+        run: |
+          set -euo pipefail
+          for target in survival dot_caixa_shulker dot_shulker_perfil; do
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/shulker-melee-existing-$target.log"
+            grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/shulker-melee-existing-$target.log"
+          done
+          echo 'SHULKER_MELEE_EXISTING_CONTROLS_OK app=3 engine=1 targets=3'
+      - name: Retain native correction text logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shulker-melee-fix-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/shulker-melee-*.log
+          if-no-files-found: warn
+          retention-days: 7
