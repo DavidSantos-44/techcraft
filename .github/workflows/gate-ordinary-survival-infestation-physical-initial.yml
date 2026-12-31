@@ -38,13 +38,16 @@ jobs:
           physical_r1="db0155a18b4d9bd6c4486db3ee565ceb07d70145"
           physical_r2="03994d720fe151abff288f33a3efb7459c6b55b9"
           physical_r3="8a80a67383f47d966f752b22861ee5bb37b78092"
-          assert git("rev-parse","HEAD^").decode().strip()==physical_r3
+          physical_r4="88b95ad3f02b4acf5ba600b2dc30842b64d7350f"
+          assert git("rev-parse","HEAD^").decode().strip()==physical_r4
+          assert git("rev-parse",physical_r4+"^").decode().strip()==physical_r3
           assert git("rev-parse",physical_r3+"^").decode().strip()==physical_r2
           assert git("rev-parse",physical_r2+"^").decode().strip()==physical_r1
           assert git("rev-parse",physical_r1+"^").decode().strip()==parent
           assert git("rev-parse",parent+"^").decode().strip()==r2
-          delta=set(git("diff","--name-only",physical_r3,"HEAD").decode().splitlines())
+          delta=set(git("diff","--name-only",physical_r3,physical_r4).decode().splitlines())
           assert delta=={".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml","qa-trabalho/integracao/ordinary_survival_physical_windows.py"},delta
+          assert set(git("diff","--name-only",physical_r4,"HEAD").decode().splitlines())==delta
           paths=set(git("diff","--name-only",parent,"HEAD").decode().splitlines())
           assert paths=={
               ".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml",
@@ -62,7 +65,7 @@ jobs:
           new_end=b"\n      - name: Build actual optimized release and native read-only foreground witnesses"
           assert old[old.index(start):old.index(old_end)]==new[new.index(start):new.index(new_end)]
           p="qa-trabalho/integracao/ordinary_survival_physical_windows.py"
-          old_py=git("show",physical_r1+":"+p);r2_py=git("show",physical_r2+":"+p);r3_py=git("show",physical_r3+":"+p);new_py=git("show","HEAD:"+p)
+          old_py=git("show",physical_r1+":"+p);r2_py=git("show",physical_r2+":"+p);r3_py=git("show",physical_r3+":"+p);new_py=git("show",physical_r4+":"+p)
           key_start=b"\ndef key(hwnd,vk):"
           key_end=b"\ndef wait(p,predicate,seconds=180):"
           assert old_py[:old_py.index(key_start)]==r2_py[:r2_py.index(key_start)]
@@ -167,6 +170,27 @@ jobs:
           assert old_set.count(old_entry)==1
           assert old_set.replace(old_entry,new_entry)==new_py[new_py.index(old_start):new_py.index(end)]
           print("SURV_PHYSICAL_R4_SETTINGS_CLICK_SCOPE_OK exact_r3_parent=1 one_click_helper=1 title_settings_only=1 exact_other_enter_and_classifier=1")
+          # R4 reached title row 2 using two observed extended Downs, each
+          # appearing after about 4.6 seconds. A single actual Settings
+          # click was followed by only 4 attempts (~3.9s) still on Title.
+          # Keep the original click and classifier, extend only its passive
+          # arrival observation; this is not a claim about the root cause.
+          r5_py=git("show","HEAD:"+p)
+          r4_arrival=b'    settings_observe(h,on,env,out,label+"-initial",0,current)\n'
+          r5_arrival=b'    settings_observe(h,on,env,out,label+"-initial",0,current,attempts=32)\n'
+          assert new_py.count(r4_arrival)==1
+          assert new_py.replace(r4_arrival,r5_arrival)==r5_py
+          # Confirm the observer remains bounded, and the prospective call
+          # is the only one with a different attempt count.
+          r5_mod=ast.parse(r5_py.decode("utf-8"))
+          r4_observe=next(n for n in mod.body if isinstance(n,ast.FunctionDef) and n.name=="settings_observe")
+          r5_observe=next(n for n in r5_mod.body if isinstance(n,ast.FunctionDef) and n.name=="settings_observe")
+          assert ast.dump(r4_observe)==ast.dump(r5_observe)
+          assert ast.literal_eval(r5_observe.args.defaults[-1])==4
+          explicit=[n for n in ast.walk(r5_mod) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="settings_observe" and n.keywords]
+          assert len(explicit)==1 and len(explicit[0].keywords)==1
+          assert explicit[0].keywords[0].arg=="attempts" and ast.literal_eval(explicit[0].keywords[0].value)==32
+          print("SURV_PHYSICAL_R5_SETTINGS_ARRIVAL_SCOPE_OK exact_r4_parent=1 initial_passive_attempts=32 exact_other_observations=1 one_click_preserved=1")
           print("SURV_PHYSICAL_INITIAL_SCOPE_OK exact_native_preflight_parent=1 only_five_new_harness_paths=1 production_and_author_unchanged=1")
           PY
           python -m py_compile qa-trabalho/integracao/ordinary_survival_physical_windows.py

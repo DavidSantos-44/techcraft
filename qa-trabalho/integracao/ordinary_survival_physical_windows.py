@@ -719,7 +719,7 @@ def set_difficulty(h,root,on,env,out,label,wanted):
     key(h,40);observe_title(h,out,label+"-settings-card-2",2)
     click_selected_settings_once(h,out,label)
     current=cfg_value(root)
-    settings_observe(h,on,env,out,label+"-initial",0,current)
+    settings_observe(h,on,env,out,label+"-initial",0,current,attempts=32)
     print(f"SURV_PHYSICAL_SETTINGS_TITLE_ARRIVAL_OK label={label} row=0 native_glyph=1 after_one_click=1",flush=True)
     for row in range(1,10):
         key(h,40)
