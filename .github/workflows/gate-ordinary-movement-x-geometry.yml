@@ -32,13 +32,13 @@ jobs:
       - name: Exact derived parent, test-only source and independent prior
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = d79b9d753b36a680c3c4ae002f8f4a96bbfd70fc
+          test "$(git rev-parse HEAD^)" = 6d0f5a9e73c7181ee343d8c4e987595418ba22c0
+          test "$(git rev-parse HEAD^^)" = d79b9d753b36a680c3c4ae002f8f4a96bbfd70fc
           python - <<'PY'
           import pathlib,subprocess
           expected={
               ".github/workflows/gate-ordinary-movement-x-geometry.yml",
               "docs/QA-ORDINARY-MOVEMENT-X-GEOMETRY.md",
-              "qa-trabalho/integracao/ordinary_movement_x_geometry.rs",
               "qa-trabalho/integracao/ordinary_movement_x_pixels.py",
           }
           actual=set(subprocess.check_output(["git","diff","--name-only","HEAD^","HEAD"],text=True).splitlines())
@@ -46,7 +46,8 @@ jobs:
           for path in expected:
               assert pathlib.Path(path).is_file()
           PY
-          git diff --exit-code HEAD^ HEAD -- jogo
+          git diff --exit-code HEAD^ HEAD -- jogo qa-trabalho/integracao/ordinary_movement_x_geometry.rs
+          test "$(git rev-parse HEAD:qa-trabalho/integracao/ordinary_movement_x_geometry.rs)" = d44a56f00ab0e399cd19b01e032aa8f721ff52fa
           test "$(git rev-parse HEAD:qa-trabalho/integracao/ordinary_magma_physical_pixels.py)" = 4a3a5df857978999c68b5bd0fea689d1696bbbce
           test "$(git rev-parse HEAD:jogo/src/perf.rs)" = 7d41266a9414b4eeb3c2fc8cf3296bd04da5db31
           test "$(git rev-parse HEAD:jogo/src/hud.rs)" = 6fa1bd814158e235a2c192ace18d79b76a0fc029
@@ -122,9 +123,15 @@ jobs:
       - name: Independent pure mask validation from actual paired native outputs
         run: |
           set -euo pipefail
+          export PYTHONPATH="$(cygpath -w "$PWD/qa-trabalho/integracao" 2>/dev/null || printf '%s' "$PWD/qa-trabalho/integracao")"
+          git show 6d0f5a9e73c7181ee343d8c4e987595418ba22c0:qa-trabalho/integracao/ordinary_movement_x_pixels.py > "$RUNNER_TEMP/movement-prior-unpinned.py"
+          test "$(git hash-object "$RUNNER_TEMP/movement-prior-unpinned.py")" = 1cff2f2c9826a7eb940296afd019f8de2f0714bb
+          python -B "$RUNNER_TEMP/movement-prior-unpinned.py" proof "$RUNNER_TEMP/movement-evidence" | tee "$RUNNER_TEMP/movement-evidence/prior-pure-proof.log"
+          test "$(grep -c '^MOVEMENT_X_PURE_OK ' "$RUNNER_TEMP/movement-evidence/prior-pure-proof.log")" -eq 6
+          grep -Fx 'MOVEMENT_X_ALL_PURE_OK current_c1=6 positives=1680 flips_refused=1680 negatives_refused=888 missing_pad_refused=12 unknown_rgb_refused=12 live_refused=6 no_screen=1' "$RUNNER_TEMP/movement-evidence/prior-pure-proof.log"
           python -B qa-trabalho/integracao/ordinary_movement_x_pixels.py proof "$RUNNER_TEMP/movement-evidence" | tee "$RUNNER_TEMP/movement-evidence/pure-proof.log"
           test "$(grep -c '^MOVEMENT_X_PURE_OK ' "$RUNNER_TEMP/movement-evidence/pure-proof.log")" -eq 6
-          grep -Fx 'MOVEMENT_X_ALL_PURE_OK current_c1=6 positives=1680 flips_refused=1680 negatives_refused=888 missing_pad_refused=12 unknown_rgb_refused=12 live_refused=6 no_screen=1' "$RUNNER_TEMP/movement-evidence/pure-proof.log"
+          grep -Fx 'MOVEMENT_X_ALL_PURE_OK current_c1=6 positives=1680 flips_refused=1680 negatives_refused=888 missing_pad_refused=12 unknown_rgb_refused=12 pinned=12 pin_refusals=42 pinned_synthetic_frames=48 no_screen=1' "$RUNNER_TEMP/movement-evidence/pure-proof.log"
       - name: Display complete native stderr on failed proof
         if: failure()
         run: |

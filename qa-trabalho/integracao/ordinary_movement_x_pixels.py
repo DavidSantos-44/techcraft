@@ -1,7 +1,7 @@
 """Strict pure displayed-X prefix adapter for ordinary Pacífico/Nado QA.
 
-Live admission stays closed until reviewed Linux AND Windows exact native
-current+c1 artifacts supply a static size->SHA pin. No game/input/save API.
+Live admission requires a static size->SHA pin from reviewed Linux AND
+Windows exact native current+c1 artifacts. No game/input/save API.
 This decoder never claims Y, Z, chunk, float precision, movement or physics.
 """
 from __future__ import annotations
@@ -14,8 +14,15 @@ from pathlib import Path
 import ordinary_magma_physical_pixels as p
 
 SIZES=((800,600),(1024,768),(1000,700),(1016,731),(1920,1080),(1000,711))
-# Intentionally no live pin in this preparation-only revision.
-LIVE_X_PINS={}
+# Exact dual-native prior 6d0f5a9e run 52894620396; no generated or guessed pins.
+LIVE_X_PINS={
+    (800,600):"807cb4314bb63ed6d9938634c3a8d6b5773228a18362e25009e4b516f47c9ff4",
+    (1024,768):"7ea12e453d33091e4b034602b5ef6ca3756ba3b2b08895ba070fe38d2a3d23a6",
+    (1000,700):"75ebb3c8892e8b0c0fe18bd997ef58ceb90830384edf3eb1a1f8ec3804a68bf5",
+    (1016,731):"908e102fb3847bb10d850aeb27cf94044f30f319dab37a6488f810205abe974c",
+    (1920,1080):"6bda59e11503463a12afb5cc11fa35ba4a538d8fec736995c831aef5b0439949",
+    (1000,711):"ac24fd0fc3722682b269483e51f58795c1c90c9b0f498d1c7253fd20cabf9753",
+}
 VALID=140
 NONNEG=1000
 TOKENS=("-0.0","-0.1","-1.0","-4.5","-8.5","-9.9","-10.0","-13.9","-99.9",
@@ -195,13 +202,19 @@ def _synthetic(g,n,transfer):
     return pixels
 
 
-def test_pair(a,b,size):
+def test_pair(a,b,size,swapped):
     require(a==b,"current/c1 native prefix payload mismatch")
     g=_parse_proof_payload(a,size)
-    # Live path must stay closed for every actual payload in prep commit.
-    refuse(lambda:parse_live_geometry(a,size))
+    # Exact bytes are now admitted, but no unreviewed payload/size is.
+    assert parse_live_geometry(a,size)==g and parse_live_geometry(b,size)==g
+    refuse(lambda:parse_live_geometry(swapped,size))
+    refuse(lambda:parse_live_geometry(a[:-1],size))
+    refuse(lambda:parse_live_geometry(a+b"unknown\n",size))
+    refuse(lambda:parse_live_geometry(a,(640,480)))
     refuse(lambda:observe_x(g,None))
-    # Parser refuses incomplete/mutated records; pin remains closed.
+    refuse(lambda:observe_x(g,p.CapturedFrame(1,1,(0,0,1,1),b"\x00"*4)))
+    refuse(lambda:observe_x(g,p.CapturedFrame(1,1,(0,0,*size),b"")))
+    # Parser still refuses incomplete/mutated records independently.
     refuse(lambda:_parse_proof_payload(a+b"unknown\n",size))
     refuse(lambda:_parse_proof_payload(a.replace(b"ROW 0 V ",b"ROW 0 N ",1),size))
     count=flips=neg=0
@@ -228,6 +241,18 @@ def test_pair(a,b,size):
             px=_synthetic(g,n,transfer)
             refuse(lambda:_decode(g,lambda x,y:px[x,y]))
             neg+=1
+        # Pure synthetic frame exercises the actual public pinned observer,
+        # not a screenshot; frame identity is intentionally fictional here.
+        for n in (0,85,110,139):
+            px=_synthetic(g,n,transfer)
+            w,h=size
+            bgra=bytearray(w*h*4)
+            for (x,y),(r,gc,b) in px.items():
+                i=(y*w+x)*4
+                bgra[i:i+4]=bytes((b,gc,r,255))
+            frame=p.CapturedFrame(1,1,(0,0,w,h),bytes(bgra))
+            d=observe_x(g,frame)
+            assert (d.tenths,d.transfer)==(n,transfer)
         px=_synthetic(g,85,transfer)
         del px[g.pads[0]]
         refuse(lambda:_decode(g,lambda x,y:px[x,y]))
@@ -238,18 +263,20 @@ def test_pair(a,b,size):
     assert count==280 and flips==280 and neg==148
     print(f"MOVEMENT_X_PURE_OK width={size[0]} height={size[1]} sha256={g.digest} bytes={len(a)} "
           f"positive={count} flipped_refused={flips} negative_refused={neg} missing_pad_refused=2 unknown_rgb_refused=2 "
-          f"all_native_negative_pairs={ROWS-VALID} live_refused=1 no_screen=1")
+          f"all_native_negative_pairs={ROWS-VALID} pinned=2 pin_refusals=7 pinned_synthetic_frames=8 no_screen=1")
     return g.digest
 
 
 def main():
     assert len(sys.argv)==3 and sys.argv[1]=="proof"
     root=Path(sys.argv[2])
-    assert not LIVE_X_PINS
-    for size in SIZES:
+    assert set(LIVE_X_PINS)==set(SIZES) and len(set(LIVE_X_PINS.values()))==6
+    for idx,size in enumerate(SIZES):
         wh=f"{size[0]}x{size[1]}"
-        test_pair((root/f"current-{wh}.txt").read_bytes(),(root/f"c1-{wh}.txt").read_bytes(),size)
-    print("MOVEMENT_X_ALL_PURE_OK current_c1=6 positives=1680 flips_refused=1680 negatives_refused=888 missing_pad_refused=12 unknown_rgb_refused=12 live_refused=6 no_screen=1")
+        swap=SIZES[(idx+1)%len(SIZES)]
+        sw=f"{swap[0]}x{swap[1]}"
+        test_pair((root/f"current-{wh}.txt").read_bytes(),(root/f"c1-{wh}.txt").read_bytes(),size,(root/f"current-{sw}.txt").read_bytes())
+    print("MOVEMENT_X_ALL_PURE_OK current_c1=6 positives=1680 flips_refused=1680 negatives_refused=888 missing_pad_refused=12 unknown_rgb_refused=12 pinned=12 pin_refusals=42 pinned_synthetic_frames=48 no_screen=1")
 
 
 if __name__=="__main__":
