@@ -18,10 +18,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable
 
-# Both Windows and Linux R3 emitted these exact current/c1 payload bytes.
+# R3 and the independently dual-validated 1000x711 continuation emitted
+# these exact current/c1 payload bytes on Windows and Linux.
 PIN = {
     (800, 600): ("d48f339d21436f28136c37407eacfe35cd8d9b7857608da2200f6f3c237787e4", 2090, 835),
     (1000, 700): ("cb38fce82851c599d26422dccacbfd4a8bae9d4fa28c83c57f213a949440ee09", 2953,1185),
+    (1000, 711): ("2e525e91ab5928d951b6018e675a79f39206ce7d3d597b1a961ec742fa2cb846",3100,1261),
     (1016, 731): ("52ce8ec581c8606dd69a73e9f3f1062eaebd7764a5bf2267d800682b704d8032",3433,1333),
     (1024, 768): ("01ee928c9d0acfb7e650172fad30d9d9a67f09e636c08dba4283785e6a9f857a",4755,1892),
     (1920,1080): ("c498cf62027071ab0d538284f88ef7d10bb7f15ebeae952a3ef6bd4dc145a59e",8749,3777),

@@ -4,7 +4,7 @@ Never captures/claims a physical screen and never extracts the archive.
 """
 from ordinary_magma_physical_pixels import *
 import zipfile,time
-assert len(sys.argv)==2, "explicit exact R3 geometry ZIP"
+assert len(sys.argv)==2, "explicit exact six-size geometry ZIP"
 z=zipfile.ZipFile(sys.argv[1])
 def refuse(f):
     try:f()
@@ -59,11 +59,11 @@ for size in PIN:
     d=mk_f3(g,85,"srgb",.5);del d[g.panel[0]]
     refuse(lambda:decode_f3(g,sampler(d)))
     print('size',size,'PASS',counts,'elapsed',time.monotonic()-t0)
-assert counts==[1000,1000,90,630,630]
+assert counts==[1200,1200,108,756,756]
 f=CapturedFrame(7,9,(10,20,12,21),bytes([1,2,3,0,4,5,6,0]))
 assert f.pixel(0,0)==(3,2,1) and f.pixel(1,0)==(6,5,4)
 refuse(lambda:f.pixel(2,0))
 refuse(lambda:CapturedFrame(7,9,f.rect,b'').pixel(0,0))
 refuse(lambda:observe_position(g,f))
 if sys.platform!="win32":refuse(lambda:capture_foreground(0,0))
-print('MAGMA_PIXELS_PURE_OK f3_exact=1000 f3_flips_refused=1000 f3_explicit_negative=90 f3_boundary=120 hp_exact=630 hp_unknown_refused=630 mask_pin=5 missing_panel=5 invalid_cross=5 bgra_layout=1 no_screen_proof=1')
+print('MAGMA_PIXELS_PURE_OK f3_exact=1200 f3_flips_refused=1200 f3_explicit_negative=108 f3_boundary=144 hp_exact=756 hp_unknown_refused=756 mask_pin=6 missing_panel=6 invalid_cross=6 bgra_layout=1 no_screen_proof=1')
