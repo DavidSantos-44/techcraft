@@ -26,130 +26,92 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Exact pure shared parent and historical R8 five paths, test harness only
+      - name: Exact R2 scope and independently source-bounded safe seven-name observer only
         shell: bash
         run: |
           set -euo pipefail
+          historical="$RUNNER_TEMP/seven-r2-scope"
+          git worktree add --detach "$historical" 7f570f374d73a00babdb18c5c03251ee2c1d252d
+          export TC_SEVEN_R2_SCOPE="$historical"
           python - <<'PY'
-          import pathlib,subprocess,ast
+          import ast,os,pathlib,subprocess,sys
           def git(*a):return subprocess.check_output(["git",*a])
-          pure="476d4a5ce2f4127e9d57d81024e1ca863d65c92f"
-          shared="0f7a6a2c7fec62d6a93d963c54a4d909b57cd9ea"
-          old="3ecce9da3d61a82839d90a7fda5d48332c11aa3b"
-          held="e14c5d53e3e5847249520cbfd80e71f4308b3169"
-          proof="71d0e0e5edb8fe17ca63efbe17a3ec7d1a283cf3"
+          r2="7f570f374d73a00babdb18c5c03251ee2c1d252d"
           r1="2b5dfb1d17c7221e2df22695db26039cc8cf646b"
-          physical_py="qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py"
-          assert git("rev-parse","HEAD^").decode().strip()==r1
-          assert git("rev-parse",r1+"^").decode().strip()==held
-          assert set(git("diff","--name-only",r1,"HEAD").decode().splitlines())=={physical_py,".github/workflows/gate-ordinary-survival-seven-physical-initial.yml","docs/QA-ORDINARY-SURVIVAL-SEVEN-PHYSICAL-INITIAL.md"}
-          assert git("rev-parse",held+"^").decode().strip()==pure
-          assert git("rev-parse",proof+"^").decode().strip()==pure
-          assert git("rev-parse",proof+":qa-trabalho/integracao/ordinary_magma_physical_geometry.rs").strip()==b"6c99ec1edde486f8f2ad96ecac68ac59c7314833"
-          assert git("rev-parse",proof+":.github/workflows/gate-ordinary-seven-world-menu-geometry-1000x711.yml").strip()==b"e3bbd3569cd2f8e77497413f3613c48cbd92d82d"
-          assert git("rev-parse",pure+"^").decode().strip()==shared
-          assert git("rev-parse",old+"^").decode().strip()=="e59314e3a7a60faaea8992afd9974f3181165603"
-          paths={
-              ".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml",
-              "docs/QA-ORDINARY-SURVIVAL-INFESTATION-PHYSICAL-INITIAL.md",
-              "jogo/qa/ordinary-survival-infestation-physical/Jogar-Sobrevivencia-Teste.cmd",
-              "qa-trabalho/integracao/ordinary_survival_physical_native.rs",
-              "qa-trabalho/integracao/ordinary_survival_physical_windows.py",
+          c1="c1a911cecaddf2100b9d3c090b7474e89445091d"
+          wf=".github/workflows/gate-ordinary-survival-seven-physical-initial.yml"
+          py="qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py"
+          safe="qa-trabalho/integracao/ordinary_seven_menu_safe.py"
+          native="qa-trabalho/integracao/ordinary_seven_menu_safe_geometry.rs"
+          doc="docs/QA-ORDINARY-SURVIVAL-SEVEN-PHYSICAL-INITIAL.md"
+          assert git("rev-parse","HEAD^").decode().strip()==r2
+          assert git("rev-parse",r2+"^").decode().strip()==r1
+          assert set(git("diff","--name-only",r2,"HEAD").decode().splitlines())=={wf,py,safe,native,doc}
+          assert set(git("diff","--diff-filter=A","--name-only",r2,"HEAD").decode().splitlines())=={safe,native}
+          exact={
+              "qa-trabalho/integracao/ordinary_seven_world_menu.py":"43fe370bc179a0c54ec28b5d29ff5e0e191c80cb",
+              "qa-trabalho/integracao/ordinary_magma_physical_geometry.rs":"6c99ec1edde486f8f2ad96ecac68ac59c7314833",
+              "jogo/src/shell.rs":"d2ef98a984334b2458e695f1a5bc2f02e035e6ad",
+              "jogo/src/hud.rs":"6fa1bd814158e235a2c192ace18d79b76a0fc029",
           }
-          new={
-              ".github/workflows/gate-ordinary-survival-seven-physical-initial.yml",
-              "docs/QA-ORDINARY-SURVIVAL-SEVEN-PHYSICAL-INITIAL.md",
-              "qa-trabalho/integracao/ordinary_survival_seven_physical_native.rs",
-              "qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py",
-          }
-          adapter="qa-trabalho/integracao/ordinary_seven_world_menu.py"
-          assert set(git("diff","--name-only",held,"HEAD").decode().splitlines())=={adapter,physical_py,".github/workflows/gate-ordinary-survival-seven-physical-initial.yml","docs/QA-ORDINARY-SURVIVAL-SEVEN-PHYSICAL-INITIAL.md"}
-          assert set(git("diff","--name-only",pure,"HEAD").decode().splitlines())==paths|new|{adapter}
-          assert set(git("diff","--diff-filter=A","--name-only",pure,"HEAD").decode().splitlines())==paths|new
-          for p in paths:
-              assert git("show","HEAD:"+p)==git("show",old+":"+p),p
-          for p in ("jogo/src/render/mod.rs","jogo/src/drops.rs","jogo/src/render/aldeia.rs","jogo/src/shell.rs","jogo/src/hud.rs","jogo/src/perf.rs","qa-trabalho/integracao/ordinary_magma_physical_geometry.rs"):
-              assert git("show","HEAD:"+p)==git("show",pure+":"+p),p
-          original=git("show",pure+":"+adapter)
-          marker=b'    (1920, 1080): "c498cf62027071ab0d538284f88ef7d10bb7f15ebeae952a3ef6bd4dc145a59e",'
+          for p,sha in exact.items():
+              assert git("rev-parse","HEAD:"+p).decode().strip()==sha
+              assert git("show","HEAD:"+p)==git("show",r2+":"+p)
+          assert git("rev-parse",c1+":jogo/src/hud.rs").decode().strip()=="5d22a13ca34d892c0bdd3292a2a602199c3b2693"
+          # Mathematical bound relies on these exact source functions:
+          # 11-row glyph shapes, accent row0/9, fit <= max with conservative
+          # rounding cap, highest row0, shadow shifted down by fp.
+          a=git("show","HEAD:jogo/src/hud.rs");b=git("show",c1+":jogo/src/hud.rs")
+          start=b"fn cap(";end=b"pub fn push_text_centered("
+          a=a[a.index(start):a.index(end,a.index(start))]
+          b=b[b.index(start):b.index(end,b.index(start))]
+          assert a==b
+          for needle in (b"fn font_pixel_h(px_h: f32) -> f32 {\n    5.0 * px_h / 7.0",
+                         b"top_y + 2.0 * fp",b"(px_h_max * max_width / natural).max(0.0)",
+                         b"let y1 = top_y - (row as f32 - 2.0) * fp_h;",
+                         b"let first_row = if accent == Accent::Cedilla { 9 } else { 0 };",
+                         b"push_text_pass(verts, text, x + fp_w, top_y - fp_h"):
+              assert needle in a,needle
+          shell=git("show","HEAD:jogo/src/shell.rs")
+          assert shell==git("show",c1+":jogo/src/shell.rs")
+          for needle in (b"let (row_h, gap, top_y) = (0.135, 0.020, 0.56);",
+                         b"let y1 = top_y - i as f32 * (row_h + gap);",
+                         b"let detail_px = fit_px_h(&entry.detail, inner_w, 0.0095, aspect);",
+                         b"rect.y0 + 0.050,",b"rect.y1 - 0.014,"):
+              assert needle in shell,needle
+          # Exact R2 physical controller; change only one import, native
+          # safe geometry proof loading and observe call. Original 32
+          # retries, no additional key and strict RGB failures preserved.
+          old=git("show",r2+":"+py);new=git("show","HEAD:"+py)
           pairs=[
-              (marker,marker+b'\n    (1000, 711): "2e525e91ab5928d951b6018e675a79f39206ce7d3d597b1a961ec742fa2cb846",'),
-              (b"(240,40,420,1095)",b"(288,48,504,1314)"),
-              (b"sizes=5 synthetic_frames",b"sizes=6 synthetic_frames"),
+              (b"import ordinary_seven_world_menu as menu7\n",b"import ordinary_seven_world_menu as menu7\nimport ordinary_seven_menu_safe as safe_menu\n"),
+              (b"        MENU_GEOMETRY[w,h]=menu7.parse_geometry(a,b,w,h)",b'        c=plain(geometry_root/f"safe-current-{w}x{h}.txt").read_bytes()\n        d=plain(geometry_root/f"safe-c1-{w}x{h}.txt").read_bytes()\n        MENU_GEOMETRY[w,h]=safe_menu.parse_safe(a,b,c,d,w,h)\n        print(f"SURV_SEVEN_SAFE_NATIVE_PIN_OK width={w} height={h} original_sha={MENU_GEOMETRY[w,h].digest} safe_sha={MENU_GEOMETRY[w,h].proof_digest} native_current_c1=1",flush=True)'),
+              (b"            observation=menu7.observe(frame,geometry,names)",b"            observation=safe_menu.observe(frame,geometry,names)"),
           ]
-          for old_bytes,new_bytes in pairs:
-              assert original.count(old_bytes)==1
-              original=original.replace(old_bytes,new_bytes,1)
-          assert git("show","HEAD:"+adapter)==original
-          print("SURV_SEVEN_CLIENT_PIN_SCOPE_OK exact_proof_source=1 prior_five_intact=1 new_1000x711_only=1 six_size_selftest_counts=1")
-          old_py=git("show",old+":qa-trabalho/integracao/ordinary_survival_physical_windows.py").decode("utf-8")
-          new_py=git("show","HEAD:qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py").decode("utf-8")
-          def funcs(text):
-              return {n.name:ast.dump(n,include_attributes=False) for n in ast.parse(text).body if isinstance(n,ast.FunctionDef)}
-          a,b=funcs(old_py),funcs(new_py)
-          changed={k for k in a if a[k]!=b[k]}
-          assert changed=={"native_order","enter_save","run_session","stage","main"},changed
-          assert set(b)-set(a)=={"foreground_extent","same_rgb_png","menu_geometry","capture_menu","observe_seven","select_rank","describe_refused_frame","preserve_refusal_evidence"}
-          before_r2=funcs(git("show",r1+":"+physical_py).decode("utf-8"))
-          assert set(b)-set(before_r2)=={"describe_refused_frame","preserve_refusal_evidence"}
-          assert {k for k in before_r2 if before_r2[k]!=b[k]}=={"observe_seven"}
-          assert all(k in b for k in a)
-          # Exact retained R8 keyboard, settings, save, close, guard and
-          # actual native readiness policy is not replaced by a new stub.
-          assert a["key"]==b["key"] and a["observed_save_title"]==b["observed_save_title"]
-          assert a["set_difficulty"]==b["set_difficulty"] and a["guard_negatives"]==b["guard_negatives"]
-          import ast,struct,zlib,types,sys
-          sys.path.insert(0,str(pathlib.Path("qa-trabalho/integracao").resolve()))
-          import ordinary_seven_world_menu as menu7
-          mod=ast.parse(new_py)
-          nodes={n.name:n for n in mod.body if isinstance(n,ast.FunctionDef)}
-          # Same-frame serialization cannot silently swap channels or rows.
-          ns={"struct":struct,"zlib":zlib}
-          exec(compile(ast.Module(body=[nodes["same_rgb_png"]],type_ignores=[]),"<exact PNG helper>","exec"),ns)
-          rgb=bytes((255,0,0,0,255,0,0,0,255,12,34,56))
-          frame=types.SimpleNamespace(width=2,height=2,data=rgb)
-          png=ns["same_rgb_png"](frame)
-          assert png[:8]==b"\x89PNG\r\n\x1a\n"
-          i=8;parts=[]
-          while i<len(png):
-              n=struct.unpack(">I",png[i:i+4])[0];tag=png[i+4:i+8];data=png[i+8:i+8+n]
-              assert struct.unpack(">I",png[i+8+n:i+12+n])[0]==zlib.crc32(tag+data)&0xffffffff
-              parts.append((tag,data));i+=12+n
-          assert i==len(png) and [p[0] for p in parts]==[b"IHDR",b"IDAT",b"IEND"]
-          assert struct.unpack(">IIBBBBB",parts[0][1])==(2,2,8,2,0,0,0)
-          assert zlib.decompress(parts[1][1])==b"\0"+rgb[:6]+b"\0"+rgb[6:]
-          # Actual select_rank controller, no Windows import or physical input.
-          # Refusal must prevent the very next key, not retry it.
-          order=[{"name":n} for n in menu7.NAMES]
-          def observation(rank,seq):
-              off=0 if rank<6 else 1
-              return menu7.Observation(menu7.NAMES,menu7.NAMES[off:off+6],off,rank-off,rank,seq,str(seq))
-          trace=[];failure=[False]
-          def key(h,vk):trace.append(("key",vk))
-          def obs(h,root,on,off,env,out,label,geometry_root,step):
-              trace.append(("observe",step.vk,step.expected_rank))
-              if failure[0]:raise menu7.Refused("forced no arrival")
-              after=observation(step.expected_rank,step.earlier_sequence+1)
-              menu7.verify_arrival(step,after);return after,order
-          ns={"menu7":menu7,"key":key,"observe_seven":obs,"print":lambda *a,**k:None}
-          exec(compile(ast.Module(body=[nodes["select_rank"]],type_ignores=[]),"<exact selection controller>","exec"),ns)
-          sel=ns["select_rank"]
-          args=(None,None,None,None,None,None,"stub",None)
-          bottom=sel(*args,observation(0,0),order,6)
-          assert (bottom.offset,bottom.selected_row,bottom.selected_rank)==(1,5,6)
-          assert trace==[v for rank in range(1,7) for v in (("key",40),("observe",40,rank))]
-          trace.clear();top=sel(*args,bottom,order,0)
-          assert top.selected_rank==0 and trace==[v for rank in range(5,-1,-1) for v in (("key",38),("observe",38,rank))]
-          trace.clear();assert sel(*args,top,order,0)==top and trace==[]
-          failure[0]=True
-          try:sel(*args,top,order,6)
-          except menu7.Refused:pass
-          else:raise AssertionError("refused observation continued")
-          assert trace==[("key",40),("observe",40,1)]
-          print("SURV_SEVEN_PURE_CONTROLLER_OK rgb_png_exact=1 down6_up6=12 same_rank_no_key=1 refusal_stops=1 actual_screen=0")
-          print("SURV_SEVEN_PHYSICAL_SOURCE_SCOPE_OK exact_R8_five=5 exact_unchanged_functions="+str(len(a)-len(changed))+" deliberate_changed=5 new_helpers=8 no_runtime_change=1")
+          for before,after in pairs:
+              assert old.count(before)==1
+              old=old.replace(before,after,1)
+          assert new==old
+          # Keep entire original R2 author, release, pristine, old full
+          # geometry and actual gameplay recipe unchanged. Reexecute the
+          # exact original R2 source-scope program in its detached tree.
+          previous=git("show",r2+":"+wf);current=git("show","HEAD:"+wf)
+          begin=b"      - name: Re-execute exact R8 historical scope in detached disposable worktree\n"
+          actual=b"      - name: Actual optimized Windows foreground native visible settings plus seven initial save and cold worlds\n"
+          assert previous[previous.index(begin):previous.index(actual)] in current
+          assert previous[previous.index(actual):] in current
+          block=previous[previous.index(b"      - name: Exact pure shared parent and historical R8 five paths, test harness only"):previous.index(begin)]
+          body=block.split(b"          python - <<'PY'\n",1)[1].split(b"          PY\n",1)[0]
+          assert all(line.startswith(b"          ") or not line for line in body.splitlines())
+          script=b"\n".join(line[10:] if line else line for line in body.splitlines())
+          root=os.environ["TC_SEVEN_R2_SCOPE"]
+          assert git("-C",root,"rev-parse","HEAD").decode().strip()==r2
+          subprocess.check_call([sys.executable,"-B","-c",script.decode("utf-8")],cwd=root)
+          for p in (py,safe):ast.parse(pathlib.Path(p).read_text(encoding="utf-8"))
+          print("SEVEN_SAFE_R3_SCOPE_OK exact_r2_scope_replayed=1 exact_old_full_pins=1 shell_and_hud_contract_current_c1=1 only_native_safe_selection_changed=1 all_prior_actual_gates=1 no_runtime=1")
           PY
-          python -m py_compile qa-trabalho/integracao/ordinary_survival_seven_physical_windows.py
+          git -C "$historical" diff --exit-code
+          git worktree remove "$historical"
       - name: Re-execute exact R8 historical scope in detached disposable worktree
         shell: bash
         run: |
@@ -876,6 +838,65 @@ jobs:
           print("SURV_SEVEN_GEOMETRY_PRELIVE_OK exact_native_pairs=6 all_pins=1 no_screen=1")
           PY
           echo 'MAGMA_PHYSICAL_GEOMETRY_PRIOR_EXACT_OK current_c1=6 no_screen_or_app=1'
+      - name: Independent native safe top-band current and exact c1 geometry for every admitted size
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/surv-infest-c1-reader"
+          test "$(git -C "$old" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          git -C "$old" diff --exit-code
+          evidence="$RUNNER_TEMP/geometry-evidence"
+          export MINECRAFT_HOME="$(cygpath -w "$RUNNER_TEMP/geometry-empty-java")"
+          export APPDATA="$(cygpath -w "$RUNNER_TEMP/geometry-empty-appdata")"
+          check_safe_stderr() {
+            python - "$1" "$2" <<'PY'
+          import pathlib,re,sys
+          raw=pathlib.Path(sys.argv[1]).read_bytes().decode("utf-8",errors="strict")
+          info=r"\[unix=[0-9]+ \+[0-9]+\.[0-9]{3}s\] \[INFO\] texturas externas: desligadas pelo ambiente; usando arte procedural\n"
+          panic=(r"\nthread 'main'(?: \([0-9]+\))? panicked at examples[/\\]ordinary_seven_menu_safe_geometry\.rs:100:5:\n"
+                 r"unsupported safe menu client size\n"
+                 r"note: run with \x60RUST_BACKTRACE=1\x60 environment variable to display a backtrace\n")
+          assert sys.argv[2] in ("positive","refusal")
+          if not re.fullmatch(info if sys.argv[2]=="positive" else info+panic,raw):
+              sys.stderr.write("Unexpected safe witness stderr, unmodified bytes follow:\n"+repr(raw)+"\n")
+              raise AssertionError("safe native witness exact stderr policy")
+          print("SEVEN_SAFE_NATIVE_STDERR_OK mode="+sys.argv[2])
+          PY
+          }
+          for ref in current c1; do
+            if [ "$ref" = current ]; then root="$PWD"; else root="$old"; fi
+            target="$root/jogo/examples/ordinary_seven_menu_safe_geometry.rs"
+            test ! -e "$target"
+            cp qa-trabalho/integracao/ordinary_seven_menu_safe_geometry.rs "$target"
+            (cd "$root/jogo" && cargo build --locked --no-default-features --features "$FEATURES" --example ordinary_seven_menu_safe_geometry) 2>&1 | tee "$RUNNER_TEMP/geometry-$ref-safe-build.log"
+            p="$root/jogo/target/debug/examples/ordinary_seven_menu_safe_geometry.exe"
+            for wh in 800x600 1024x768 1000x700 1016x731 1920x1080 1000x711; do
+              w="${wh%x*}"; h="${wh#*x}"
+              if ! "$p" ui "$w" "$h" > "$evidence/safe-$ref-$wh.txt" 2> "$evidence/safe-$ref-$wh.stderr"; then
+                cat "$evidence/safe-$ref-$wh.stderr"; tail -n 30 "$evidence/safe-$ref-$wh.txt"; exit 1
+              fi
+              check_safe_stderr "$evidence/safe-$ref-$wh.stderr" positive
+              grep -Fx "SEVEN_SAFE_NATIVE_OK width=$w height=$h rows=6 active_states=2 names=7 detail_variants=4 hover_variants=3 later_vertices_clear=1 source_top_bound=1 guard_px=1 no_screen=1" "$evidence/safe-$ref-$wh.txt"
+              test "$(grep -c '^SAFE_ROW ' "$evidence/safe-$ref-$wh.txt")" -eq 6
+              test "$(grep -c '^SAFE_GLYPH ' "$evidence/safe-$ref-$wh.txt")" -eq 12
+            done
+            if RUST_BACKTRACE=0 "$p" ui 640 480 > "$evidence/safe-$ref-refusal.txt" 2> "$evidence/safe-$ref-refusal.stderr"; then
+              echo 'unsupported safe size accepted'; exit 1
+            else
+              status=$?
+              test "$status" -eq 101 || { cat "$evidence/safe-$ref-refusal.stderr"; exit 1; }
+            fi
+            check_safe_stderr "$evidence/safe-$ref-refusal.stderr" refusal
+            test ! -s "$evidence/safe-$ref-refusal.txt"
+          done
+          cmp jogo/examples/ordinary_seven_menu_safe_geometry.rs "$old/jogo/examples/ordinary_seven_menu_safe_geometry.rs"
+          for wh in 800x600 1024x768 1000x700 1016x731 1920x1080 1000x711; do
+            cmp "$evidence/safe-current-$wh.txt" "$evidence/safe-c1-$wh.txt"
+            sha256sum "$evidence/safe-current-$wh.txt"
+          done
+          python -B qa-trabalho/integracao/ordinary_seven_menu_safe.py proof "$evidence" | tee "$evidence/safe-pure.log"
+          test "$(grep -c '^SEVEN_SAFE_PURE_SIZE_OK ' "$evidence/safe-pure.log")" -eq 6
+          grep -Fq 'SEVEN_SAFE_PURE_OK current_c1=12 inherited_old_refusal=288 safe_synthetic=288 safe_refused=1188 no_screen=1' "$evidence/safe-pure.log"
       - name: Actual optimized Windows foreground native visible settings plus seven initial save and cold worlds
         id: physical
         shell: bash

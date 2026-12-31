@@ -5,6 +5,7 @@ No package delivery, no synthetic player input state, no external media.
 """
 import ctypes,hashlib,json,os,re,subprocess,sys,time,stat,shutil,struct,zlib
 import ordinary_seven_world_menu as menu7
+import ordinary_seven_menu_safe as safe_menu
 from ctypes import wintypes
 from pathlib import Path
 
@@ -807,7 +808,10 @@ def menu_geometry(geometry_root,w,h):
     if (w,h) not in MENU_GEOMETRY:
         a=plain(geometry_root/f"current-{w}x{h}.txt").read_bytes()
         b=plain(geometry_root/f"c1-{w}x{h}.txt").read_bytes()
-        MENU_GEOMETRY[w,h]=menu7.parse_geometry(a,b,w,h)
+        c=plain(geometry_root/f"safe-current-{w}x{h}.txt").read_bytes()
+        d=plain(geometry_root/f"safe-c1-{w}x{h}.txt").read_bytes()
+        MENU_GEOMETRY[w,h]=safe_menu.parse_safe(a,b,c,d,w,h)
+        print(f"SURV_SEVEN_SAFE_NATIVE_PIN_OK width={w} height={h} original_sha={MENU_GEOMETRY[w,h].digest} safe_sha={MENU_GEOMETRY[w,h].proof_digest} native_current_c1=1",flush=True)
     return MENU_GEOMETRY[w,h]
 
 def capture_menu(h,out,label,geometry_root):
@@ -943,7 +947,7 @@ def observe_seven(h,root,on,off,env,out,label,geometry_root,step=None,want_rank=
         names=tuple(r["name"] for r in before)
         if step is not None:assert names==step.order,"native order changed after single arrow"
         try:
-            observation=menu7.observe(frame,geometry,names)
+            observation=safe_menu.observe(frame,geometry,names)
             if step is not None:
                 previous_rank=step.expected_rank-(1 if step.vk==40 else -1)
                 assert observation.selected_rank in (previous_rank,step.expected_rank),"unexpected nonadjacent observed selection"
