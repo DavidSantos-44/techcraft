@@ -84,7 +84,94 @@ def observe_worlds_passive(p,h,out,label):
     print(f"FOME_PHYSICAL_WORLDS_DIAGNOSTIC_OK phase={label} captures=5 exact_png_bytes=1 total={total} attempts=32 no_more_input=1",flush=True)
     raise AssertionError(f"actual Worlds presentation ambiguous: {label}; no further input")
 
-def enter(p,h,root,stdout,out,label,on,env,hard):
+# R2 actual Windows run 52897367894 proved native world load after
+# one Enter, but all four early Playing samples had heart_transfer=[]
+# and crosshair=False. R8's first Fome selection->visible HUD took
+# 5.42s; on the slower R2 runner the first HUD sample was at 5.25s
+# and the fourth at 7.74s. Native shell_ui.rs open_world calls
+# load_save_from (load receipt), then meta/visual hooks, then goto
+# Playing/set_grab; the receipt is not evidence of a presented HUD.
+# This is a bounded passive observation, not a claimed cause or waiver.
+def playing_predicate(heart,px):
+    # Exact R8 playing_observe classifier, including both transfers.
+    fit=[srgb for srgb in (False,True) if all(r8.delta(p,r8.enc(col,srgb))<=3 for p,(_,_,col) in zip(px[:len(heart)],heart))]
+    cross_ok=all(min(p)>=230 for p in px[len(heart):])
+    return fit,cross_ok
+
+def playing_compact_failure(out,label,attempts,old_limit,heart,cross,stdout,log):
+    assert attempts
+    dest=out/"playing-diagnostic";dest.mkdir()
+    # Exact immutable PNG and same-frame sample files from first,
+    # original cutoff, middle and last attempts, at most four PNGs.
+    selected=sorted({0,min(old_limit-1,len(attempts)-1),len(attempts)//2,len(attempts)-1})
+    manifest=[]
+    for i in selected:
+        tag,digest=attempts[i]
+        png=out/(tag+".png")
+        assert r8.sha(png)==digest
+        for suffix in (".png","-points.txt","-pixels.txt"):
+            src=out/(tag+suffix);dst=dest/src.name
+            r8.copy(src,dst)
+            manifest.append(f"{dst.name} {dst.stat().st_size} {r8.sha(dst)}")
+        assert r8.sha(dest/png.name)==digest
+    geometry=("\n".join(f"HEART {x},{y} raw={col}" for x,y,col in heart)+"\n"+
+              "\n".join(f"CROSS {x},{y}" for x,y in cross)+"\n").encode("ascii")
+    r8.write(dest/"expected-native-geometry.txt",geometry)
+    manifest.append(f"expected-native-geometry.txt {len(geometry)} {r8.sha(dest/'expected-native-geometry.txt')}")
+    # Snapshot the actual native log/launcher stdout as raw bytes;
+    # do not require a live appendable file to remain unchanged later.
+    for src,name in ((stdout,"native-stdout-snapshot.log"),(log,"native-game-snapshot.log")):
+        snapshot=r8.plain(src).read_bytes();r8.write(dest/name,snapshot)
+        assert (dest/name).read_bytes()==snapshot
+        manifest.append(f"{name} {len(snapshot)} {r8.sha(dest/name)}")
+    r8.write(dest/"sha256.txt",("\n".join(manifest)+"\n").encode("ascii"))
+    total=sum(p.stat().st_size for p in dest.iterdir())
+    assert total<24*1024*1024,("compact Playing diagnostic exceeded bound",total)
+    print(f"FOME_PHYSICAL_PLAYING_DIAGNOSTIC_OK phase={label} captures={len(selected)} exact_png_samples=1 native_raw_logs=1 total={total} attempts={len(attempts)} no_more_input=1",flush=True)
+
+def observe_playing_passive(p,h,on,env,out,label,old_limit,stdout,log,expected_deaths):
+    assert (old_limit,expected_deaths) in ((4,0),(8,1))
+    assert p.poll() is None and r8.u.GetForegroundWindow()==h
+    rect=wintypes.RECT();origin=wintypes.POINT();owner=wintypes.DWORD()
+    assert r8.u.GetClientRect(h,ctypes.byref(rect)) and r8.u.ClientToScreen(h,ctypes.byref(origin))
+    assert r8.u.GetWindowThreadProcessId(h,ctypes.byref(owner)) and owner.value>0
+    size=(rect.right-rect.left,rect.bottom-rect.top);top_left=(origin.x,origin.y);pid=owner.value
+    _,_,heart,cross=r8.geometry(h,on,env)
+    points=[(x,y) for x,y,_ in heart]+list(cross)
+    start=time.monotonic();attempts=[]
+    def guard():
+        assert p.poll() is None and r8.u.GetForegroundWindow()==h
+        origin=wintypes.POINT();owner=wintypes.DWORD()
+        assert r8.u.GetClientRect(h,ctypes.byref(rect)) and r8.u.ClientToScreen(h,ctypes.byref(origin))
+        assert r8.u.GetWindowThreadProcessId(h,ctypes.byref(owner)) and owner.value==pid
+        assert (rect.right-rect.left,rect.bottom-rect.top)==size and (origin.x,origin.y)==top_left
+        native=r8.read(stdout);count=exact_death_count(native)
+        assert count==expected_deaths and (DEATH not in native or count==1)
+    try:
+        for attempt in range(32):
+            if time.monotonic()-start>=90:break
+            guard()
+            tag=f"{label}-playing-{attempt}"
+            digest,px=r8.actual_samples(h,out,tag,points)
+            guard()
+            attempts.append((tag,digest))
+            assert len(px)==len(points)
+            fit,cross_ok=playing_predicate(heart,px)
+            print(f"SURV_PHYSICAL_PLAYING_PIXELS heart_transfer={fit} crosshair={cross_ok} sha={digest}",flush=True)
+            print(f"FOME_PHYSICAL_PLAYING_PASSIVE phase={label} attempt={attempt} heart_transfer={fit} crosshair={cross_ok} elapsed_s={time.monotonic()-start:.3f} sha={digest}",flush=True)
+            if fit and cross_ok and time.monotonic()-start<90:
+                print(f"FOME_PHYSICAL_PLAYING_READY phase={label} heart_cross_exact=1 no_input=1 sha={digest} attempt={attempt}",flush=True)
+                return
+            time.sleep(.2)
+    except Exception:
+        # Retain any already verified frames without submitting input or
+        # pretending a lost foreground/process is a valid observation.
+        if attempts:playing_compact_failure(out,label,attempts,old_limit,heart,cross,stdout,log)
+        raise
+    playing_compact_failure(out,label,attempts,old_limit,heart,cross,stdout,log)
+    raise AssertionError(("actual Playing HUD ambiguous; no further input",label))
+
+def enter(p,h,root,stdout,out,label,on,env,hard,log):
     before=r8.save_map(root);offset=len(r8.read(stdout))
     path=root/"mundos"/SLUG/"mundo.dvxl"
     r8.observe_title(h,out,label+"-before-play",0)
@@ -99,7 +186,7 @@ def enter(p,h,root,stdout,out,label,on,env,hard):
     # HP1 in Hard has a half first heart; the R8 full-heart playing
     # observer does not apply. Exact native load + actual death log +
     # explicit native death title/card pixels are mandatory instead.
-    if not hard:r8.playing_observe(h,on,env,out,label,4)
+    if not hard:observe_playing_passive(p,h,on,env,out,label,4,stdout,log,0)
     assert r8.save_map(root)==before
     return path,before
 
@@ -201,7 +288,7 @@ def run(pristine,root,out,env,on,off,fo,fp,phase,wanted,delay,hard_mode=None):
             pid=r8.wait(p,lambda:r8.child(exe,p.pid),90);h=r8.wait(p,lambda:r8.hwnd_for(pid),90);r8.focus(h)
             r8.observe_title(h,out,phase+"-initial",0)
             r8.set_difficulty(h,root,on,env,out,phase+"-mode",wanted)
-            path,before=enter(p,h,root,stdout,out,phase,on,env,hard)
+            path,before=enter(p,h,root,stdout,out,phase,on,env,hard,log)
             if hard:
                 # No elapsed simulation injection, no key until actual
                 # native death receipt and exact native two-card UI agree.
@@ -222,7 +309,7 @@ def run(pristine,root,out,env,on,off,fo,fp,phase,wanted,delay,hard_mode=None):
                 elif hard_mode=="respawn":
                     # Native selected Respawn (0) verified above. No
                     # blind click, no synthetic death/respawn callback.
-                    r8.key(h,13);r8.playing_observe(h,on,env,out,phase+"-respawn",8)
+                    r8.key(h,13);observe_playing_passive(p,h,on,env,out,phase+"-respawn",8,stdout,log,1)
                     assert exact_death_count(r8.read(stdout))==1 and r8.save_map(root)==before
                     offset=len(r8.read(stdout))
                     r8.observed_save_title(p,h,stdout,path,offset,out,phase)

@@ -35,11 +35,14 @@ jobs:
           def git(*a):return subprocess.check_output(["git",*a])
           parent="3ecce9da3d61a82839d90a7fda5d48332c11aa3b"
           r1="cf5bfadf8246fd99acbe581dbbedf8cd42c83535"
+          r2="23fcc4adc358f5dc15a956387be04865b3d0fe85"
           f=".github/workflows/gate-ordinary-survival-fome-physical-gameplay.yml"
           p="qa-trabalho/integracao/ordinary_survival_fome_windows.py"
           r="qa-trabalho/integracao/ordinary_survival_fome_native.rs"
           old=".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml"
-          assert git("rev-parse","HEAD^").decode().strip()==r1
+          assert git("rev-parse","HEAD^").decode().strip()==r2
+          assert git("rev-parse",r2+"^").decode().strip()==r1
+          assert set(git("diff","--name-only",r2,"HEAD").decode().splitlines())=={f,p,"docs/QA-ORDINARY-SURVIVAL-FOME-PHYSICAL-GAMEPLAY.md"}
           assert git("rev-parse",r1+"^").decode().strip()==parent
           assert set(git("diff","--name-only",r1,"HEAD").decode().splitlines())=={f,p,"docs/QA-ORDINARY-SURVIVAL-FOME-PHYSICAL-GAMEPLAY.md"}
           assert git("rev-parse","HEAD:"+r).decode().strip()=="b2ce78bf414374d14367cbce553948d41aebfb6e"
@@ -68,6 +71,32 @@ jobs:
           assert a[a.index(start):a.index(end)] in b
           py=pathlib.Path(p).read_text(encoding="utf-8");tree=ast.parse(py)
           assert "import ordinary_survival_physical_windows as r8" in py
+          # The only controller changes are the new observation helper
+          # plus explicit load/respawn calls. R2 menu/Hard/timing/save/
+          # reader/pristine logic is byte-identical after reversal.
+          previous=git("show",r2+":"+p).decode("utf-8")
+          start="# R2 actual Windows run 52897367894 proved native world load after"
+          end="def enter(p,h,root,stdout,out,label,on,env,hard,log):"
+          assert py.count(start)==py.count(end)==1
+          normalized=py[:py.index(start)]+py[py.index(end):]
+          for new,old in (
+              (end,"def enter(p,h,root,stdout,out,label,on,env,hard):"),
+              ("if not hard:observe_playing_passive(p,h,on,env,out,label,4,stdout,log,0)","if not hard:r8.playing_observe(h,on,env,out,label,4)"),
+              ("path,before=enter(p,h,root,stdout,out,phase,on,env,hard,log)","path,before=enter(p,h,root,stdout,out,phase,on,env,hard)"),
+              ('r8.key(h,13);observe_playing_passive(p,h,on,env,out,phase+"-respawn",8,stdout,log,1)','r8.key(h,13);r8.playing_observe(h,on,env,out,phase+"-respawn",8)')):
+              assert normalized.count(new)==1
+              normalized=normalized.replace(new,old,1)
+          assert normalized==previous
+          old_tree=ast.parse(git("show",parent+":qa-trabalho/integracao/ordinary_survival_physical_windows.py").decode("utf-8"))
+          old_fn=next(n for n in ast.walk(old_tree) if isinstance(n,ast.FunctionDef) and n.name=="playing_observe")
+          new_fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=="playing_predicate")
+          old_assign={n.targets[0].id:n.value for n in ast.walk(old_fn) if isinstance(n,ast.Assign) and len(n.targets)==1 and isinstance(n.targets[0],ast.Name)}
+          new_assign={n.targets[0].id:n.value for n in ast.walk(new_fn) if isinstance(n,ast.Assign) and len(n.targets)==1 and isinstance(n.targets[0],ast.Name)}
+          # Only module qualification differs; no changed RGB tolerances.
+          for k in ("fit","cross_ok"):
+              actual=ast.unparse(new_assign[k]).replace("r8.delta","delta").replace("r8.enc","enc")
+              assert actual==ast.unparse(old_assign[k]),(k,actual)
+          print("FOME_PHYSICAL_R3_SCOPE_OK exact_r2_parent=1 exact_predicate_ast=1 previous_controller_reversal_exact=1")
           # No direct mutation or injected simulation/input. Exact R8
           # wrappers perform native keyboard/mouse and native save only.
           assert all(token not in py for token in ("SendInput(", "write_bytes(", "mundo.dvxl).write", "open(\"wb\"", "tick_with_starvation", "on_player_death(", "respawn_player("))
@@ -345,6 +374,8 @@ jobs:
           assert sum(x.startswith("SURV_PHYSICAL_SETTINGS_TITLE_ARRIVAL_OK ") for x in lines)==7
           assert sum(x.startswith("COMPOSITE_PHYSICAL_WORLDS_READY selected=") for x in lines)==7
           assert sum(x.startswith("FOME_PHYSICAL_WORLDS_PASSIVE ") and " selected=None " not in x for x in lines)==7
+          playing=[re.fullmatch(r"FOME_PHYSICAL_PLAYING_READY phase=([^ ]+) heart_cross_exact=1 no_input=1 sha=[0-9a-f]{64} attempt=(?:[0-9]|[12][0-9]|3[01])",x) for x in lines if x.startswith("FOME_PHYSICAL_PLAYING_READY ")]
+          assert all(playing) and Counter(m.group(1) for m in playing)=={p:1 for p in ("easy-first","easy-cold","normal-floor","hard-death-cold","hard-respawn-save-respawn","hard-respawn-cold")}
           assert sum(x.startswith("COMPOSITE_PHYSICAL_TITLE_ENTER_OK ") for x in lines)==7
           assert sum(x.startswith("FOME_PHYSICAL_DEATH_READY selected=0 ") for x in lines)==2
           assert sum(x.startswith("FOME_PHYSICAL_DEATH_READY selected=1 ") for x in lines)==1
@@ -388,4 +419,11 @@ jobs:
         with:
           name: ordinary-fome-worlds-observer-compact-failure
           path: ${{ runner.temp }}/surv-physical-fome/evidence/worlds-diagnostic/*
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordinary-fome-playing-observer-compact-failure
+          path: ${{ runner.temp }}/surv-physical-fome/evidence/playing-diagnostic/*
           if-no-files-found: ignore
