@@ -40,7 +40,9 @@ jobs:
           physical_r3="8a80a67383f47d966f752b22861ee5bb37b78092"
           physical_r4="88b95ad3f02b4acf5ba600b2dc30842b64d7350f"
           physical_r5="8e6655ac561780c0f4710cc874039baa676864b9"
-          assert git("rev-parse","HEAD^").decode().strip()==physical_r5
+          physical_r6="87f83ddc14cf707da3a5251175e62b5584c5cab2"
+          assert git("rev-parse","HEAD^").decode().strip()==physical_r6
+          assert git("rev-parse",physical_r6+"^").decode().strip()==physical_r5
           assert git("rev-parse",physical_r5+"^").decode().strip()==physical_r4
           assert git("rev-parse",physical_r4+"^").decode().strip()==physical_r3
           assert git("rev-parse",physical_r3+"^").decode().strip()==physical_r2
@@ -50,7 +52,8 @@ jobs:
           delta=set(git("diff","--name-only",physical_r3,physical_r4).decode().splitlines())
           assert delta=={".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml","qa-trabalho/integracao/ordinary_survival_physical_windows.py"},delta
           assert set(git("diff","--name-only",physical_r4,physical_r5).decode().splitlines())==delta
-          assert set(git("diff","--name-only",physical_r5,"HEAD").decode().splitlines())==delta
+          assert set(git("diff","--name-only",physical_r5,physical_r6).decode().splitlines())==delta
+          assert set(git("diff","--name-only",physical_r6,"HEAD").decode().splitlines())==delta
           paths=set(git("diff","--name-only",parent,"HEAD").decode().splitlines())
           assert paths=={
               ".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml",
@@ -198,7 +201,7 @@ jobs:
           # four batched Downs were followed by observed rows 0,0,1,3.
           # Observe each existing Down before the next; use the same
           # bounded passive observation for row/value changes. No new input.
-          r6_py=git("show","HEAD:"+p)
+          r6_py=git("show",physical_r6+":"+p)
           old_budget=b'def settings_observe(h,on,env,out,label,wanted_row,wanted_value,attempts=4):'
           new_budget=b'def settings_observe(h,on,env,out,label,wanted_row,wanted_value,attempts=32):'
           old_row=b'        if row in (4,9):settings_observe(h,on,env,out,f"{label}-row-{row}",row,current)\n        assert cfg_value(root)==current\n'
@@ -254,6 +257,50 @@ jobs:
           assert trace[-1]==("observe",4,"normal",32) and trace.count(("key",40))==6
           assert not any(e in trace for e in [("key",37),("key",39),("escape",)])
           print("SURV_PHYSICAL_R6_SETTINGS_ROWS_SCOPE_OK exact_r5_parent=1 passive_attempts=32 row_each=9 unchanged_cfg_each=1 no_further_press_on_failure=1 exact_classifier=1")
+          # R6's first actual Settings Escape took 6.16s to show Title
+          # row 0; the next one was still Settings at the sixth capture
+          # after about 6.1s. Extend only the passive post-Escape window.
+          # Do not change classification, reissue Escape or relax receipts.
+          r7_py=git("show","HEAD:"+p)
+          old_title=b'def observe_title(h,out,label,selected):\n    for attempt in range(6):'
+          new_title=b'def observe_title(h,out,label,selected,attempts=6):\n    for attempt in range(attempts):'
+          old_back=b'    physical_escape_once(h);observe_title(h,out,label+"-back",0)\n'
+          new_back=b'    physical_escape_once(h);observe_title(h,out,label+"-back",0,attempts=32)\n'
+          assert r6_py.count(old_title)==r6_py.count(old_back)==1
+          assert r6_py.replace(old_title,new_title).replace(old_back,new_back)==r7_py
+          r7_mod=ast.parse(r7_py.decode("utf-8"))
+          r7_title=next(n for n in r7_mod.body if isinstance(n,ast.FunctionDef) and n.name=="observe_title")
+          assert ast.literal_eval(r7_title.args.defaults[-1])==6
+          explicit=[n for n in ast.walk(r7_mod) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="observe_title" and n.keywords]
+          assert len(explicit)==1 and len(explicit[0].keywords)==1
+          assert explicit[0].keywords[0].arg=="attempts" and ast.literal_eval(explicit[0].keywords[0].value)==32
+          # Run the exact observer with passive screenshot/sleep stubs only.
+          # The historical six attempts still refuse a seventh-frame arrival;
+          # the post-Escape bound can admit it and still refuses all-ambiguous.
+          trace=[];frames=[]
+          def capture(h,path,title):
+              assert h=="stub-hwnd" and title is True
+              assert path.name==f"stub-title-{len(trace)}.png"
+              trace.append(path.name)
+              return ("stub-digest",frames.pop(0))
+          ns={"screenshot":capture,"time":SimpleNamespace(sleep=lambda s:None),"print":lambda *a,**kw:None}
+          exec(compile(ast.Module(body=[r7_title],type_ignores=[]),"<exact title observer>","exec"),ns)
+          observer=ns["observe_title"]
+          absent=[None,2,1,None,2,1]
+          frames[:]=absent+[0];trace.clear()
+          try:observer("stub-hwnd",pathlib.Path("stub-root"),"stub",0)
+          except AssertionError as exc:assert exc.args==(("actual title row ambiguous","stub",0),)
+          else:raise AssertionError("default title bound changed")
+          assert len(trace)==6 and frames==[0]
+          frames[:]=absent+[0];trace.clear()
+          observer("stub-hwnd",pathlib.Path("stub-root"),"stub",0,attempts=32)
+          assert len(trace)==7 and not frames
+          frames[:]=[None]*32;trace.clear()
+          try:observer("stub-hwnd",pathlib.Path("stub-root"),"stub",0,attempts=32)
+          except AssertionError as exc:assert exc.args==(("actual title row ambiguous","stub",0),)
+          else:raise AssertionError("ambiguous extended title bound accepted")
+          assert len(trace)==32 and not frames
+          print("SURV_PHYSICAL_R7_SETTINGS_ESCAPE_SCOPE_OK exact_r6_parent=1 single_escape_preserved=1 after_escape_passive_attempts=32 other_title_default=6 exact_classifier=1 stub_refusals=2")
           print("SURV_PHYSICAL_INITIAL_SCOPE_OK exact_native_preflight_parent=1 only_five_new_harness_paths=1 production_and_author_unchanged=1")
           PY
           python -m py_compile qa-trabalho/integracao/ordinary_survival_physical_windows.py

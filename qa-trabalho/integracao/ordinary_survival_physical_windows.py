@@ -654,8 +654,8 @@ def playing_observe(h,on,env,out,label,max_attempts):
         time.sleep(.2)
     raise AssertionError(("actual Playing HUD ambiguous",label))
 
-def observe_title(h,out,label,selected):
-    for attempt in range(6):
+def observe_title(h,out,label,selected,attempts=6):
+    for attempt in range(attempts):
         digest,actual=screenshot(h,out/(f"{label}-title-{attempt}.png"),title=True)
         if actual==selected:
             print(f"SURV_PHYSICAL_TITLE_READY selected={selected} sha={digest}",flush=True);return
@@ -737,7 +737,7 @@ def set_difficulty(h,root,on,env,out,label,wanted):
     assert cfg_value(root)==wanted
     settings_observe(h,on,env,out,label+"-final",9,wanted)
     print(f"SURV_PHYSICAL_VISIBLE_DIFFICULTY_OK label={label} value={wanted} native_glyph=1 persisted_cfg=1",flush=True)
-    physical_escape_once(h);observe_title(h,out,label+"-back",0)
+    physical_escape_once(h);observe_title(h,out,label+"-back",0,attempts=32)
 
 def native_order(root,on,env,out,label):
     before=inventory(root);raw=native_read(on,["order",root],env);write(out/(label+"-native-order.log"),raw.encode("utf-8"))
