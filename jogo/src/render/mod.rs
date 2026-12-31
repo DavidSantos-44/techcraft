@@ -32761,3 +32761,196 @@ mod ordinary_shared_magma_room_preflight {
     }
 }
 // END ordinary shared magma room native held-state preflight.
+
+
+// BEGIN ordinary lava stone actual native matrix (test only).
+#[cfg(all(test,feature="render"))]
+mod ordinary_lava_stone_contract{
+    use super::*;
+    use crate::{block::{AIR,LAVA,WATER,BlockId},item::{ITEM_STONE,ITEM_NETHERITE_INGOT,ITEM_TORCH,ItemId},shell::Difficulty};
+    use std::{fs,path::PathBuf};
+    const FEET:Vec3=Vec3{x:4.5,y:245.,z:8.5};
+    const DT:f32=0.05;
+    const BASIN:IVec3=IVec3{x:7,y:241,z:8};
+
+    fn fixture(fluid:BlockId,item:ItemId)->Box<App>{
+        let mut a=Box::new(App::build(AudioEngine::silent_for_test));
+        a.base_seed=197;a.world=World::new(197);a.world.generate_area(ChunkPos::new(0,0),1);
+        // Safe dry stone shore and a 4-source-block-deep enclosed basin,
+        // high above generated terrain. No runtime entity authoring.
+        for x in 2..=13{for z in 3..=13{for y in 238..=250{
+            let pool=(6..=11).contains(&x)&&(5..=11).contains(&z);
+            let block=if y<=240||(!pool&&y<=244){STONE}
+                else if pool&&y<=244{fluid}else{AIR};
+            a.world.set_block_quiet(IVec3::new(x,y,z),block);
+        }}}
+        a.world.relight_chunk(ChunkPos::new(0,0));assert_eq!(a.world.get_block(BASIN),fluid);
+        a.player=Player::new(FEET);a.player.yaw=-std::f32::consts::FRAC_PI_2;a.player.pitch=0.;
+        a.spawn=FEET;a.world_spawn=FEET;a.fall_peak_y=FEET.y;a.was_on_ground=true;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,item,3));
+        a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,ITEM_TORCH,2));
+        a.settings.difficulty=Difficulty::Normal;
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.keys.clear();
+        a.eco=None;a.eco_texto=None;a.mobs.clear();a.drops.clear();a.orbs.clear();a.inactive.clear();
+        a.day.time_of_day=0.32;a.weather.kind=WeatherKind::Clear;a.weather.remaining=360.;
+        a.reset_streaming_around_player();
+        assert!(a.current_world.is_none()&&!a.ui_open);
+        assert!(a.world.is_resident(BASIN)&&a.world.is_resident(FEET.block_pos()));
+        assert!(a.player.look_dir().x>0.999);
+        a
+    }
+    fn witness_fields(d:DroppedItem)->[u32;8]{
+        [d.pos.x.to_bits(),d.pos.y.to_bits(),d.pos.z.to_bits(),d.vel.x.to_bits(),d.vel.y.to_bits(),d.vel.z.to_bits(),d.age.to_bits(),d.pickup_delay.to_bits()]
+    }
+
+
+    #[test]
+    fn ordinary_lava_stone_native_matrix(){
+        let old=match std::env::var("TC_LAVA_STONE_OLD").unwrap().as_str(){"0"=>false,"1"=>true,_=>panic!("exact profile")};
+        let root=PathBuf::from(std::env::var_os("TC_LAVA_DROP_ROOT").expect("explicit new disposable root"));
+        assert!(root.is_absolute());fs::create_dir(&root).unwrap();let root=root.canonicalize().unwrap();
+        fs::write(root.join("lava-stone-disposable.txt"),b"TECHCRAFT LAVA STONE DISPOSABLE 1\n").unwrap();
+        struct Cwd(PathBuf);impl Drop for Cwd{fn drop(&mut self){std::env::set_current_dir(&self.0).unwrap();}}
+        let prev=std::env::current_dir().unwrap();std::env::set_current_dir(&root).unwrap();let _cwd=Cwd(prev);
+        for (name,fluid,item) in [
+            ("stone-lava",LAVA,ITEM_STONE),("ingot-lava",LAVA,ITEM_NETHERITE_INGOT),
+            ("stone-dry",AIR,ITEM_STONE),("stone-water",WATER,ITEM_STONE)
+        ]{
+            let mut a=fixture(fluid,item);
+            let entry=crate::shell::create_world_entry(&root.join("mundos"),name,197,GameMode::Survival.name()).unwrap();
+            assert!(!entry.slug.starts_with("qa-"));a.current_world=Some(entry.clone());
+            let mut expected=a.survival.inventory.clone();expected.slots[0].as_mut().unwrap().count=2;
+            a.drop_key();assert_eq!(a.survival.inventory,expected);
+            assert_eq!(a.drops.len(),1);let born=a.drops[0];
+            assert_eq!(born.stack,ItemStack::new(&a.items,item,1));assert_eq!(born.age,0.);assert_eq!(born.pickup_delay,1.);
+            assert_eq!(born.pos,a.player.eye()+a.player.look_dir()*0.5);
+            assert_eq!(born.vel,Vec3::new(a.player.look_dir().x*4.,1.5,a.player.look_dir().z*4.));
+            let mut first_center=None;let mut source_frames=0;let mut depth_frames=0;let mut first_rest=None;
+            let mut removed=None;let mut trace=String::new();
+            for frame in 1..=120{
+                a.update(DT);
+                assert_eq!(a.screen,ShellScreen::Playing);assert_eq!(a.survival.inventory,expected);
+                assert_eq!(a.survival.health,20.);assert_eq!(a.player.pos,FEET);
+                if a.drops.is_empty(){
+                    assert!(!old&&name=="stone-lava");
+                    if removed.is_none(){removed=Some(frame);}
+                    continue;
+                }
+                assert!(removed.is_none());assert_eq!(a.drops.len(),1);
+                let d=a.drops[0];assert_eq!(d.stack,born.stack);
+                assert!([d.pos.x,d.pos.y,d.pos.z,d.vel.x,d.vel.y,d.vel.z].iter().all(|n|n.is_finite()));
+                assert!(a.world.is_resident(d.pos.block_pos()));
+                let bits=witness_fields(d).iter().map(|n|format!("{n:08x}")).collect::<Vec<_>>().join(" ");
+                trace.push_str(&format!("{frame} {bits}\n"));
+                if a.world.get_block(d.pos.block_pos())==fluid&&(6.0..12.0).contains(&d.pos.x)&&(241.0..245.0).contains(&d.pos.y){
+                    if first_center.is_none(){first_center=Some(frame);}
+                    source_frames+=1;if d.pos.y<243.5{depth_frames+=1;}
+                    if fluid==WATER{assert_eq!(crate::fluid::water_flow_direction(&a.world,d.pos.block_pos()),Vec3::ZERO);}
+                    if d.vel==Vec3::ZERO&&first_rest.is_none(){
+                        first_rest=Some(frame);
+                        if old&&name=="stone-lava"{
+                            let h=Vec3::new(0.15,0.15,0.15);let lo=d.pos-h;let hi=d.pos+h;
+                            let min=lo.block_pos();let max=hi.block_pos();
+                            assert_eq!(lo.y,241.);let mut touched=0;
+                            for y in min.y..=max.y{for z in min.z..=max.z{for x in min.x..=max.x{
+                                if lo.x>=x as f32+1.||hi.x<=x as f32||lo.y>=y as f32+1.||hi.y<=y as f32||lo.z>=z as f32+1.||hi.z<=z as f32{continue;}
+                                let at=IVec3::new(x,y,z);assert!(a.world.is_resident(at));assert_eq!(a.world.get_block(at),LAVA);touched+=1;
+                            }}}
+                            assert!(touched>0);
+                        }
+                    }
+                }
+                if frame==120{assert!(d.age>5.9&&d.age<6.1);}
+            }
+            fs::write(root.join(format!("{name}-trace.txt")),trace.as_bytes()).unwrap();
+            let contact=first_center.expect("actual center reached bounded basin");
+            let gone=!old&&name=="stone-lava";
+            if gone{
+                let terminal=removed.expect("native settled stone terminal");
+                assert!(terminal>contact&&depth_frames>0&&first_rest.is_none()&&a.drops.is_empty());
+                fs::write(root.join("stone-lava-remove.txt"),format!("{terminal}\n").as_bytes()).unwrap();
+                println!("LAVA_STONE_NATIVE_TERMINAL_OK actual_q_debit=1 actual_app_frames=120 first_center={contact} prior_visible_deep_frames={depth_frames} removed_frame={terminal} empty_ground=1");
+            }else{
+                assert!(removed.is_none());let d=a.drops[0];let rest=first_rest.expect("actual grounded native row");
+                assert!(contact<rest&&source_frames>=60&&depth_frames>=60);
+                assert_eq!(a.world.get_block(d.pos.block_pos()),fluid);
+                assert!((d.pos.y-241.15).abs()<0.001);assert_eq!(d.vel,Vec3::ZERO);
+                assert!((d.pos-a.player.pos-Vec3::new(0.,0.9,0.)).length()>crate::drops::PICKUP_RADIUS);
+                if old&&name=="stone-lava"{
+                    fs::write(root.join("stone-lava-rest.txt"),format!("{rest}\n").as_bytes()).unwrap();
+                    // Exact native f32 envelope fully intersecting source,
+                    // not Java's damage timing or a fabricated row.
+                    let half=Vec3::new(0.15,0.15,0.15);let lo=d.pos-half;let hi=d.pos+half;
+                    assert_eq!(lo.y,241.);assert!(lo.x<hi.x&&lo.y<hi.y&&lo.z<hi.z);
+                    let min=lo.block_pos();let max=hi.block_pos();
+                    for y in min.y..=max.y{for z in min.z..=max.z{for x in min.x..=max.x{
+                        if lo.x>=x as f32+1.||hi.x<=x as f32||lo.y>=y as f32+1.||hi.y<=y as f32||lo.z>=z as f32+1.||hi.z<=z as f32{continue;}
+                        let at=IVec3::new(x,y,z);assert!(a.world.is_resident(at));assert_eq!(a.world.get_block(at),LAVA);
+                    }}}
+                    println!("LAVA_STONE_NATIVE_OLD_REST_OK frame={rest} actual_full_source=1 native_row=1");
+                }else{println!("LAVA_STONE_NATIVE_UNCHANGED_OK case={name} center={contact} rest={rest} deep_frames={depth_frames} native_row=1");}
+            }
+            let row=a.drops.first().copied();let expected_rows=row.into_iter().collect::<Vec<_>>();
+            a.save_and_title();assert_eq!(a.screen,ShellScreen::Title,"{}",a.error_message);
+            let raw=fs::read(&entry.save_path).unwrap();fs::write(root.join(format!("{name}.dvxl")),&raw).unwrap();
+            let mut g=save::game_from_bytes(&raw).unwrap();assert_eq!(g.world.drop_records(),expected_rows.as_slice());
+            if let Some(d)=row{assert_eq!(g.world.get_block(d.pos.block_pos()),fluid);}
+            else{assert_eq!(g.world.get_block(BASIN),LAVA);}
+            let p=g.player.unwrap();assert_eq!(p.pos,FEET);assert_eq!(p.survival.inventory,expected);
+            let _=g.world.take_drop_records();
+            fs::write(root.join(format!("{name}-world.dvxl")),save::game_to_bytes(&g.world,None,&Default::default())).unwrap();
+            let measured=if let Some(d)=row{witness_fields(d).iter().map(|n|format!("{n:08x}")).collect::<Vec<_>>().join(" ")}else{String::from("empty")};
+            fs::write(root.join(format!("{name}-drop.txt")),measured.as_bytes()).unwrap();
+            let mut cold=Box::new(App::build(AudioEngine::silent_for_test));
+            cold.settings.difficulty=Difficulty::Normal;cold.current_world=Some(entry.clone());
+            cold.load_save_from(&entry.save_path).unwrap();cold.screen=ShellScreen::Playing;
+            assert_eq!(cold.drops,expected_rows);assert_eq!(cold.survival.inventory,expected);
+            if let Some(d)=row{assert!(cold.world.is_resident(d.pos.block_pos()));assert_eq!(cold.world.get_block(d.pos.block_pos()),fluid);}
+            else{assert!(cold.world.is_resident(BASIN));assert_eq!(cold.world.get_block(BASIN),LAVA);}
+            assert!(!cold.keys.contains(&KeyCode::KeyQ));
+            cold.update(DT);
+            if let Some(d)=row{
+                assert_eq!(cold.drops.len(),1);assert_eq!(cold.drops[0].stack,d.stack);
+                assert_eq!(cold.drops[0].pos,d.pos);assert_eq!(cold.drops[0].age,d.age+DT);
+            }else{assert!(cold.drops.is_empty());}
+            assert_eq!(cold.survival.inventory,expected);assert_eq!(fs::read(&entry.save_path).unwrap(),raw);
+            println!("LAVA_STONE_NATIVE_COLD_OK old={old} case={name} gone={gone} actual_save_title=1 exact_row_stock=1 cold_frame=1 no_replay=1 raw_unchanged=1");
+        }
+    }
+}
+// END ordinary lava stone actual native matrix.
+
+
+// BEGIN ordinary lava stone exact previous reader (test only).
+#[cfg(all(test,feature="render"))]
+#[test]
+fn ordinary_lava_stone_previous_reader(){
+    use crate::{block::{AIR,LAVA,WATER},item::{ITEM_STONE,ITEM_NETHERITE_INGOT,ITEM_TORCH}};
+    use std::{fs,path::PathBuf};
+    let root=PathBuf::from(std::env::var_os("TC_LAVA_DROP_ROOT").expect("explicit witness"));
+    assert_eq!(fs::read(root.join("lava-stone-disposable.txt")).unwrap(),b"TECHCRAFT LAVA STONE DISPOSABLE 1\n");
+    let items=ItemRegistry::new();
+    for (name,fluid,item) in [("stone-lava",LAVA,ITEM_STONE),("ingot-lava",LAVA,ITEM_NETHERITE_INGOT),("stone-dry",AIR,ITEM_STONE),("stone-water",WATER,ITEM_STONE)]{
+        let path=root.join(format!("{name}.dvxl"));let raw=fs::read(&path).unwrap();let mut g=save::game_from_bytes(&raw).unwrap();
+        let bits=fs::read_to_string(root.join(format!("{name}-drop.txt"))).unwrap();
+        if name=="stone-lava"{
+            assert_eq!(bits,"empty");assert!(g.world.drop_records().is_empty());
+            assert_eq!(g.world.get_block(IVec3::new(7,241,8)),LAVA);
+        }else{
+            let bits=bits.split_whitespace().map(|s|u32::from_str_radix(s,16).unwrap()).collect::<Vec<_>>();
+            assert_eq!(bits.len(),8);assert_eq!(g.world.drop_records().len(),1);
+            let d=g.world.drop_records()[0];assert_eq!(d.stack,ItemStack::new(&items,item,1));
+            let got=[d.pos.x.to_bits(),d.pos.y.to_bits(),d.pos.z.to_bits(),d.vel.x.to_bits(),d.vel.y.to_bits(),d.vel.z.to_bits(),d.age.to_bits(),d.pickup_delay.to_bits()];
+            assert_eq!(got.as_slice(),bits.as_slice());assert_eq!(g.world.get_block(d.pos.block_pos()),fluid);
+        }
+        let _=g.world.take_drop_records();
+        assert_eq!(save::game_to_bytes(&g.world,None,&Default::default()),fs::read(root.join(format!("{name}-world.dvxl"))).unwrap());
+        let p=g.player.unwrap();assert_eq!(p.pos,Vec3::new(4.5,245.,8.5));
+        assert_eq!(p.survival.inventory.slots[0],Some(ItemStack::new(&items,item,2)));
+        assert_eq!(p.survival.inventory.slots[1],Some(ItemStack::new(&items,ITEM_TORCH,2)));
+        assert_eq!(fs::read(&path).unwrap(),raw);
+    }
+    println!("LAVA_STONE_NATIVE_PREVIOUS_READER_OK actual_archives=4 empty_stone=1 exact_other_rows=3 world_stock_exact=4 raw_unchanged=4");
+}
+// END ordinary lava stone exact previous reader.
