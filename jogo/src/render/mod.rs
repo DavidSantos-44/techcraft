@@ -29560,9 +29560,14 @@ mod ordinary_bee_melee_diagnostic {
             if hit{assert!(a.attack_cooldown>0.&&a.attack_cooldown<0.6);}
             else{assert_eq!(a.attack_cooldown,0.);}
             player(&a,&after_stock,width,foods);
-            assert_eq!(a.particles.len(),0);
+            // visual-abelha-astra queues 12 grains on a lethal hit
+            // (Ambar::hit), emitted by the next ordinary App update.
+            // Nonlethal and no-hit controls must still emit none.
+            let expected_particles=if cfg!(feature="visual-abelha-astra")&&after_hp==0.{12}else{0};
+            println!("BEE_MELEE_SECOND_PARTICLES case={name} actual={} expected={expected_particles}",a.particles.len());
+            assert_eq!(a.particles.len(),expected_particles);
             if blocked{assert_eq!(a.world.get_block(WALL),OBSIDIAN);}
-            println!("BEE_MELEE_NATIVE_COOLDOWN_OK case={name} second_held_no_repeat=1 live_hp_stock_food_exact=1 bee_pos={:?} colony_tick={} second_ray={second_ray:?} target_gone={}",final_bee.map(|b|b.pos),a.world.bees.tick,u8::from(final_bee.is_none()));
+            println!("BEE_MELEE_NATIVE_COOLDOWN_OK case={name} second_held_no_repeat=1 live_hp_stock_food_exact=1 bee_pos={:?} colony_tick={} second_ray={second_ray:?} target_gone={} particles2={}",final_bee.map(|b|b.pos),a.world.bees.tick,u8::from(final_bee.is_none()),a.particles.len());
             assert_eq!(fs::read(&entry.save_path).unwrap(),initial);
             let final_colony=a.world.bees.clone();
             a.mouse_left=false;a.save_and_title();

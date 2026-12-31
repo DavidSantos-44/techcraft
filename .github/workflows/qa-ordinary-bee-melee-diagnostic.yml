@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Linux native build prerequisites
         if: runner.os == 'Linux'
@@ -49,22 +49,31 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git rev-parse HEAD^)" = b4b76b5939af518a2acfe08c86ad94df2659572e
+          test "$(git rev-parse HEAD^^)" = c1a911cecaddf2100b9d3c090b7474e89445091d
           python - <<'PY'
           import subprocess
           def git(*args):return subprocess.check_output(["git",*args])
           p="jogo/src/render/mod.rs"
           assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={p,".github/workflows/qa-ordinary-bee-melee-diagnostic.yml","docs/QA-ORDINARY-BEE-MELEE-DIAGNOSTIC.md"}
-          old=git("show","HEAD^:"+p);new=git("show","HEAD:"+p)
+          assert set(git("diff","--name-only","HEAD^^","HEAD").decode().splitlines())=={p,".github/workflows/qa-ordinary-bee-melee-diagnostic.yml","docs/QA-ORDINARY-BEE-MELEE-DIAGNOSTIC.md"}
+          old=git("show","HEAD^^:"+p);new=git("show","HEAD:"+p)
+          previous=git("show","HEAD^:"+p)
+          old_block=b"            player(&a,&after_stock,width,foods);\n            assert_eq!(a.particles.len(),0);\n            if blocked{assert_eq!(a.world.get_block(WALL),OBSIDIAN);}\n            println!(\"BEE_MELEE_NATIVE_COOLDOWN_OK case={name} second_held_no_repeat=1 live_hp_stock_food_exact=1 bee_pos={:?} colony_tick={} second_ray={second_ray:?} target_gone={}\",final_bee.map(|b|b.pos),a.world.bees.tick,u8::from(final_bee.is_none()));"
+          new_block=b"            player(&a,&after_stock,width,foods);\n            // visual-abelha-astra queues 12 grains on a lethal hit\n            // (Ambar::hit), emitted by the next ordinary App update.\n            // Nonlethal and no-hit controls must still emit none.\n            let expected_particles=if cfg!(feature=\"visual-abelha-astra\")&&after_hp==0.{12}else{0};\n            println!(\"BEE_MELEE_SECOND_PARTICLES case={name} actual={} expected={expected_particles}\",a.particles.len());\n            assert_eq!(a.particles.len(),expected_particles);\n            if blocked{assert_eq!(a.world.get_block(WALL),OBSIDIAN);}\n            println!(\"BEE_MELEE_NATIVE_COOLDOWN_OK case={name} second_held_no_repeat=1 live_hp_stock_food_exact=1 bee_pos={:?} colony_tick={} second_ray={second_ray:?} target_gone={} particles2={}\",final_bee.map(|b|b.pos),a.world.bees.tick,u8::from(final_bee.is_none()),a.particles.len());"
+          assert previous.count(old_block)==1 and previous.replace(old_block,new_block,1)==new
+          assert git("rev-parse","HEAD^:"+p).strip()==b"3afafb481d27eea3569162482a5bc3bbb794b56c"
+          print("BEE_MELEE_R2_SCOPE_OK exact_r1=1 only_lethal_second_particle_expectation_and_log=1 nonlethal_zero=1")
           marker=b"\n\n// BEGIN ordinary bee melee effects and wear diagnostic (test only)."
           reader=b"\n\n// BEGIN ordinary bee melee exact previous reader (test only)."
           assert new.startswith(old+marker) and new.count(marker)==new.count(reader)==1
           assert b'#[cfg(all(test,feature="render"))]\nmod ordinary_bee_melee_diagnostic' in new[len(old):]
           assert b'#[cfg(all(test,feature="render"))]\n#[test]\nfn ordinary_bee_melee_previous_reader' in new[len(old):]
-          assert git("rev-parse","HEAD^:"+p).strip()==b"33c16a7e5950ce3b7e64eb9aad9d066ec1d34c45"
+          assert git("rev-parse","HEAD^^:"+p).strip()==b"33c16a7e5950ce3b7e64eb9aad9d066ec1d34c45"
           exact={
               "jogo/Cargo.toml":"1b4b23f1f19d5fe1418e8cfebce9551c60d24a9b",
               "jogo/src/bee.rs":"f2db677ca6952368ffac69342f94d374763a74ed",
+              "jogo/src/render/ambar/mod.rs":"045ca1a5493af645b128d3adcc8ddb6a80d120c5",
               "jogo/src/generation.rs":"df204068e58ccfa958ec096c7ee2ac67664e471c",
               "jogo/src/world.rs":"31549a63a048b62a6ce404ee028d1e5840d63e8a",
               "jogo/src/raycast.rs":"00e78db156f5c44eeeb33dab5964499a7bc0f1b6",
@@ -75,7 +84,7 @@ jobs:
           for path,sha in exact.items():assert git("rev-parse","HEAD:"+path).strip().decode()==sha
           suffix=new[len(old):]
           assert all(x not in suffix for x in (b'.attack_bee_qa(',b'.bee_hit_qa(',b'.tick_bees_qa(',b'.tick_qa(',b'.tick_active_qa(',b'.anger_near(',b'.hurt(',b'.break_tick(',b'damage_held_tool(',b'damage_held_on_melee_hit(',b'b.health=',b'b.phase=',b'b.pos='))
-          print("BEE_MELEE_DIAGNOSTIC_SCOPE_OK append_only_cfg_test=1 exact_runtime_sources=10")
+          print("BEE_MELEE_DIAGNOSTIC_SCOPE_OK append_only_cfg_test=1 exact_runtime_sources=11")
           PY
       - name: Actual native bee release, held-left diagnostic and SaveTitle cold
         run: |
@@ -84,6 +93,9 @@ jobs:
           cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_diagnostic::ordinary_bee_melee_native_observed -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-native.log"
           test "$(grep -c 'BEE_MELEE_NATIVE_OBSERVED case=' "$RUNNER_TEMP/bee-melee-native.log")" = 12
           test "$(grep -c 'BEE_MELEE_NATIVE_COOLDOWN_OK case=' "$RUNNER_TEMP/bee-melee-native.log")" = 12
+          test "$(grep 'BEE_MELEE_NATIVE_COOLDOWN_OK case=' "$RUNNER_TEMP/bee-melee-native.log" | grep -c ' particles2=0[[:space:]]*$')" = 11
+          test "$(grep 'BEE_MELEE_NATIVE_COOLDOWN_OK case=axe-lethal ' "$RUNNER_TEMP/bee-melee-native.log" | grep -c ' particles2=12[[:space:]]*$')" = 1
+          test "$(grep -c 'BEE_MELEE_SECOND_PARTICLES case=axe-lethal actual=12 expected=12' "$RUNNER_TEMP/bee-melee-native.log")" = 1
           test "$(grep -c 'BEE_MELEE_NATIVE_COLD_OK case=' "$RUNNER_TEMP/bee-melee-native.log")" = 12
           for name in bare-neutral bare-weakness bare-strength wood-neutral wood-weakness-zero wood-weakness-negative wood-strength pickaxe-neutral miss occluded creative-wood-weakness axe-lethal; do
             grep -Fq "BEE_MELEE_NATIVE_OBSERVED case=$name " "$RUNNER_TEMP/bee-melee-native.log"
