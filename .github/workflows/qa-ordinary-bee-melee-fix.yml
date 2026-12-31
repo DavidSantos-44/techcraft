@@ -1,0 +1,292 @@
+name: Ordinary bee melee effects correction and paired archive gates
+on:
+  push:
+    branches: ['dot/qa-ordinary-bee-melee-fix']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_MIN_STACK: '33554432'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  FEATURES: 'main-consolidada'
+  TEXTURAS_MINECRAFT: 'off'
+  DADOS_MINECRAFT: 'off'
+  SONS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  correction:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Linux native build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo -> target
+          shared-key: ordinary-bee-melee-fix
+      - name: Exact prior, single production route and detached baseline
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 8930f66f87a8467fb8268b9e6074444ad557bd33
+          test "$(git rev-parse HEAD^:jogo/src/render/mod.rs)" = 87e23674342498d038e600a73bedfbe6a48a5db1
+          test "$(git rev-parse HEAD^^)" = b4b76b5939af518a2acfe08c86ad94df2659572e
+          python - <<'PY'
+          import subprocess
+          def git(*args):return subprocess.check_output(["git",*args])
+          p="jogo/src/render/mod.rs"
+          assert set(git("diff","--name-only","HEAD^","HEAD").decode().splitlines())=={p,".github/workflows/qa-ordinary-bee-melee-fix.yml","docs/QA-ORDINARY-BEE-MELEE-FIX.md"}
+          old=git("show","HEAD^:"+p);new=git("show","HEAD:"+p)
+          marker=b"\n\n// BEGIN ordinary bee melee effects and wear diagnostic (test only)."
+          assert old.count(marker)==new.count(marker)==1
+          prev=old.split(marker,1)[0];current=new.split(marker,1)[0]
+          before="        let dmg=crate::item::attack_damage(self.held_stack(),&self.items);\n        let at=self.world.bees.bees[i].pos;".encode()
+          after="        let mut dmg=crate::item::attack_damage(self.held_stack(),&self.items);\n        // Plain Survival melee uses the same effect bonus as ordinary mobs.\n        // Keep legacy Creative, enchanted and neutral routes exactly as-is.\n        if self.survival.mode==GameMode::Survival\n            &&self.held_stack().map_or(true,|s|s.enchants.is_empty()){\n            let bonus=self.survival.effects.attack_bonus();\n            if bonus!=0.{\n                dmg=(dmg+bonus).max(0.);\n                if dmg<=0.{\n                    // A real target still consumes this swing/cooldown,\n                    // but no injury means no anger, flash or tool wear.\n                    self.attack_cooldown=0.6;self.viewmodel.trigger_swing();\n                    return true;\n                }\n            }\n        }\n        let at=self.world.bees.bees[i].pos;".encode()
+          assert prev.count(before)==1 and prev.replace(before,after,1)==current
+          suffix=new.split(marker,1)[1]
+          for token in (b"fn ordinary_bee_melee_native_corrected",b"fn ordinary_bee_melee_enchanted_legacy",b"fn ordinary_bee_melee_corrected_reader",b"fn ordinary_bee_melee_paired_reader"):
+              assert suffix.count(token)==1
+          assert git("rev-parse","HEAD^:.github/workflows/qa-ordinary-bee-melee-diagnostic.yml").strip()==b"3ff0878425300e0de02f5405a9801993ae817d93"
+          print("BEE_MELEE_FIX_SCOPE_OK prior=R2 one_production_handler=1 test_only_suffix=1")
+          PY
+          git worktree add --detach "$RUNNER_TEMP/bee-melee-r2" 8930f66f87a8467fb8268b9e6074444ad557bd33
+          test "$(git -C "$RUNNER_TEMP/bee-melee-r2" rev-parse HEAD)" = 8930f66f87a8467fb8268b9e6074444ad557bd33
+          git worktree add --detach "$RUNNER_TEMP/bee-melee-prior" c1a911cecaddf2100b9d3c090b7474e89445091d
+          test "$(git -C "$RUNNER_TEMP/bee-melee-prior" rev-parse HEAD)" = c1a911cecaddf2100b9d3c090b7474e89445091d
+      - name: Detached exact R2 ordinary native diagnostic and its actual archive reader
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/bee-melee-r2/jogo"
+          git diff --exit-code
+          export TC_BEE_MELEE_ROOT="$RUNNER_TEMP/bee-melee-baseline"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_diagnostic::ordinary_bee_melee_native_observed -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-baseline.log"
+          test "$(grep -c 'BEE_MELEE_NATIVE_OBSERVED case=' "$RUNNER_TEMP/bee-melee-baseline.log")" = 12
+          test "$(grep -c 'BEE_MELEE_NATIVE_COOLDOWN_OK case=' "$RUNNER_TEMP/bee-melee-baseline.log")" = 12
+          test "$(grep 'BEE_MELEE_NATIVE_COOLDOWN_OK case=' "$RUNNER_TEMP/bee-melee-baseline.log" | grep -c ' particles2=0[[:space:]]*$')" = 11
+          test "$(grep 'BEE_MELEE_NATIVE_COOLDOWN_OK case=axe-lethal ' "$RUNNER_TEMP/bee-melee-baseline.log" | grep -c ' particles2=12[[:space:]]*$')" = 1
+          test "$(grep -c 'BEE_MELEE_SECOND_PARTICLES case=axe-lethal actual=12 expected=12' "$RUNNER_TEMP/bee-melee-baseline.log")" = 1
+          test "$(grep -c 'BEE_MELEE_NATIVE_COLD_OK case=' "$RUNNER_TEMP/bee-melee-baseline.log")" = 12
+          for name in bare-neutral bare-weakness bare-strength wood-neutral wood-weakness-zero wood-weakness-negative wood-strength pickaxe-neutral miss occluded creative-wood-weakness axe-lethal; do
+            grep -Fq "BEE_MELEE_NATIVE_OBSERVED case=$name " "$RUNNER_TEMP/bee-melee-baseline.log"
+            grep -Fq "BEE_MELEE_NATIVE_COLD_OK case=$name " "$RUNNER_TEMP/bee-melee-baseline.log"
+          done
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_previous_reader -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-baseline-reader.log"
+          grep -Fq 'BEE_MELEE_NATIVE_PREVIOUS_READER_OK initial_archives=12 final_archives=12 valid_changed=12 exact_bee_carrier=12 native_raw_unchanged=12' "$RUNNER_TEMP/bee-melee-baseline-reader.log"
+      - name: R2 exact existing bee App and engine save controls unchanged
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/bee-melee-r2/jogo"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::bee_app_tests -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-r2-existing-app.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/bee-melee-r2-existing-app.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::abelhas_qa_app_feed_flower_uma_vez -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-r2-existing-feed.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/bee-melee-r2-existing-feed.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib bee:: -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-r2-existing-engine.log"
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/bee-melee-r2-existing-engine.log"
+      - name: R2 exact existing natural generation isolation, survival and drop persistence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/bee-melee-r2/jogo"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib generation::natural_bees_qa_provenance_common_and_save -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-r2-existing-generation.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/bee-melee-r2-existing-generation.log"
+          for target in survival dot_drops_save; do
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-r2-existing-$target.log"
+            grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/bee-melee-r2-existing-$target.log"
+          done
+          echo 'BEE_MELEE_R2_EXISTING_CONTROLS_OK app=2 engine=1 generation=1 targets=2'
+      - name: Independent c1 reader of unchanged R2 before any test-only baseline additions
+        run: |
+          set -euo pipefail
+          export TC_BEE_MELEE_PRIOR="$RUNNER_TEMP/bee-melee-prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          p="jogo/src/render/mod.rs"
+          marker=b"\n\n// BEGIN ordinary bee melee exact previous reader (test only)."
+          baseline=subprocess.check_output(["git","show","HEAD^:"+p])
+          assert baseline.count(marker)==1
+          fixture=marker+baseline.split(marker,1)[1]
+          prior=os.environ["TC_BEE_MELEE_PRIOR"]
+          old=subprocess.check_output(["git","-C",prior,"show","HEAD:"+p])
+          dst=Path(prior)/p;dst.write_bytes(old+fixture);assert dst.read_bytes()==old+fixture
+          PY
+          export TC_BEE_MELEE_ROOT="$RUNNER_TEMP/bee-melee-baseline"
+          (cd "$TC_BEE_MELEE_PRIOR/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_previous_reader -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/bee-melee-baseline-c1-reader.log"
+          grep -Fq 'BEE_MELEE_NATIVE_PREVIOUS_READER_OK initial_archives=12 final_archives=12 valid_changed=12 exact_bee_carrier=12 native_raw_unchanged=12' "$RUNNER_TEMP/bee-melee-baseline-c1-reader.log"
+      - name: Identical enchanted native witness appended to exact R2 only after prior gates
+        run: |
+          set -euo pipefail
+          export TC_BEE_MELEE_R2="$RUNNER_TEMP/bee-melee-r2"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          p="jogo/src/render/mod.rs"
+          start=b"\n    // BEGIN exact enchanted legacy witness."
+          end=b"\n    // END exact enchanted legacy witness."
+          current=subprocess.check_output(["git","show","HEAD:"+p])
+          assert current.count(start)==current.count(end)==1
+          extra=start+current.split(start,1)[1].split(end,1)[0]+end
+          prior=os.environ["TC_BEE_MELEE_R2"]
+          old=subprocess.check_output(["git","-C",prior,"show","HEAD:"+p])
+          dst=Path(prior)/p;assert dst.read_bytes().replace(b"\r\n",b"\n")==old
+          marker=b"\n}\n// END ordinary bee melee effects and wear diagnostic."
+          assert old.count(marker)==1
+          expected=old.replace(marker,extra+marker,1)
+          dst.write_bytes(expected);assert dst.read_bytes()==expected
+          assert expected.replace(extra,b"",1)==old
+          PY
+          export TC_BEE_MELEE_ENCHANT_ROOT="$RUNNER_TEMP/bee-melee-r2-enchant"
+          (cd "$TC_BEE_MELEE_R2/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_diagnostic::ordinary_bee_melee_enchanted_legacy -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/bee-melee-r2-enchant.log"
+          for marker in OBSERVED COOLDOWN_OK COLD_OK; do test "$(grep -c "BEE_MELEE_ENCHANT_${marker} case=" "$RUNNER_TEMP/bee-melee-r2-enchant.log")" = 2; done
+      - name: Corrected native release, held-left and cold 12 archives
+        run: |
+          set -euo pipefail
+          export TC_BEE_MELEE_ROOT="$RUNNER_TEMP/bee-melee-corrected"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_diagnostic::ordinary_bee_melee_native_corrected -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-corrected.log"
+          test "$(grep -c 'BEE_MELEE_FIX_OBSERVED case=' "$RUNNER_TEMP/bee-melee-corrected.log")" = 12
+          test "$(grep -c 'BEE_MELEE_FIX_COOLDOWN_OK case=' "$RUNNER_TEMP/bee-melee-corrected.log")" = 12
+          test "$(grep 'BEE_MELEE_FIX_COOLDOWN_OK case=' "$RUNNER_TEMP/bee-melee-corrected.log" | grep -c ' particles2=0[[:space:]]*$')" = 11
+          test "$(grep 'BEE_MELEE_FIX_COOLDOWN_OK case=axe-lethal ' "$RUNNER_TEMP/bee-melee-corrected.log" | grep -c ' particles2=12[[:space:]]*$')" = 1
+          test "$(grep -c 'BEE_MELEE_FIX_SECOND_PARTICLES case=axe-lethal actual=12 expected=12' "$RUNNER_TEMP/bee-melee-corrected.log")" = 1
+          test "$(grep -c 'BEE_MELEE_FIX_COLD_OK case=' "$RUNNER_TEMP/bee-melee-corrected.log")" = 12
+          for name in bare-neutral bare-weakness bare-strength wood-neutral wood-weakness-zero wood-weakness-negative wood-strength pickaxe-neutral miss occluded creative-wood-weakness axe-lethal; do
+            grep -Fq "BEE_MELEE_FIX_OBSERVED case=$name " "$RUNNER_TEMP/bee-melee-corrected.log"
+            grep -Fq "BEE_MELEE_FIX_COLD_OK case=$name " "$RUNNER_TEMP/bee-melee-corrected.log"
+          done
+      - name: Current enchanted legacy native witness and paired archive readers
+        run: |
+          set -euo pipefail
+          export TC_BEE_MELEE_ROOT="$RUNNER_TEMP/bee-melee-corrected"
+          export TC_BEE_MELEE_BASELINE_ROOT="$RUNNER_TEMP/bee-melee-baseline"
+          export TC_BEE_MELEE_ENCHANT_ROOT="$RUNNER_TEMP/bee-melee-current-enchant"
+          export TC_BEE_MELEE_ENCHANT_BASELINE_ROOT="$RUNNER_TEMP/bee-melee-r2-enchant"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_diagnostic::ordinary_bee_melee_enchanted_legacy -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-current-enchant.log"
+          for marker in OBSERVED COOLDOWN_OK COLD_OK; do test "$(grep -c "BEE_MELEE_ENCHANT_${marker} case=" "$RUNNER_TEMP/bee-melee-current-enchant.log")" = 2; done
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_corrected_reader -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-corrected-reader.log"
+          grep -Fq 'BEE_MELEE_FIX_READER_OK initial_archives=14 final_archives=14 valid_changed=14 exact_bee_carrier=14 native_raw_unchanged=14' "$RUNNER_TEMP/bee-melee-corrected-reader.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_paired_reader -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-paired-reader.log"
+          grep -Fq 'BEE_MELEE_FIX_PAIRED_NATIVE_OK exact_player_initial=14 exact_player_final_unchanged=12 normalized_player_final=2 exact_colony_initial=14 exact_colony_final_unchanged=9 normalized_colony_final=5 native_raw_unchanged_both=28' "$RUNNER_TEMP/bee-melee-paired-reader.log"
+      - name: Independent c1 corrected and paired native archive readers
+        run: |
+          set -euo pipefail
+          export TC_BEE_MELEE_PRIOR="$RUNNER_TEMP/bee-melee-prior"
+          python - <<'PY'
+          import os,subprocess
+          from pathlib import Path
+          p="jogo/src/render/mod.rs"
+          marker=b"\n\n// BEGIN ordinary bee corrected melee exact previous reader (test only)."
+          current=subprocess.check_output(["git","show","HEAD:"+p])
+          assert current.count(marker)==1
+          suffix=marker+current.split(marker,1)[1]
+          prior=os.environ["TC_BEE_MELEE_PRIOR"]
+          old=subprocess.check_output(["git","-C",prior,"show","HEAD:"+p])
+          dst=Path(prior)/p
+          assert dst.read_bytes().startswith(old)
+          dst.write_bytes(old+suffix);assert dst.read_bytes()==old+suffix
+          PY
+          export TC_BEE_MELEE_ROOT="$RUNNER_TEMP/bee-melee-corrected"
+          export TC_BEE_MELEE_BASELINE_ROOT="$RUNNER_TEMP/bee-melee-baseline"
+          export TC_BEE_MELEE_ENCHANT_ROOT="$RUNNER_TEMP/bee-melee-current-enchant"
+          export TC_BEE_MELEE_ENCHANT_BASELINE_ROOT="$RUNNER_TEMP/bee-melee-r2-enchant"
+          (cd "$TC_BEE_MELEE_PRIOR/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_corrected_reader -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/bee-melee-corrected-c1-reader.log"
+          grep -Fq 'BEE_MELEE_FIX_READER_OK initial_archives=14 final_archives=14 valid_changed=14 exact_bee_carrier=14 native_raw_unchanged=14' "$RUNNER_TEMP/bee-melee-corrected-c1-reader.log"
+          (cd "$TC_BEE_MELEE_PRIOR/jogo" && cargo test --locked --no-default-features --features "$FEATURES" --lib render::ordinary_bee_melee_paired_reader -- --exact --nocapture --test-threads=1 2>&1) | tee "$RUNNER_TEMP/bee-melee-paired-c1-reader.log"
+          grep -Fq 'BEE_MELEE_FIX_PAIRED_NATIVE_OK exact_player_initial=14 exact_player_final_unchanged=12 normalized_player_final=2 exact_colony_initial=14 exact_colony_final_unchanged=9 normalized_colony_final=5 native_raw_unchanged_both=28' "$RUNNER_TEMP/bee-melee-paired-c1-reader.log"
+      - name: Paired measured first and second held frame observations
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          def rows(path,prefix,marker):
+              found={}
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  token=prefix+"_"+marker+" case="
+                  if token not in line:continue
+                  name,body=line.split(token,1)[1].split(" ",1)
+                  assert name not in found
+                  found[name]=body
+              return found
+          oldp="BEE_MELEE_NATIVE";newp="BEE_MELEE_FIX";ench="BEE_MELEE_ENCHANT"
+          old=root/"bee-melee-baseline.log";new=root/"bee-melee-corrected.log"
+          olde=root/"bee-melee-r2-enchant.log";newe=root/"bee-melee-current-enchant.log"
+          changes={"bare-weakness":(9,10),"bare-strength":(9,6),"wood-weakness-zero":(6,10),
+                   "wood-weakness-negative":(6,10),"wood-strength":(6,3)}
+          no_injury={"bare-weakness","wood-weakness-zero","wood-weakness-negative"}
+          wear={"wood-weakness-zero","wood-weakness-negative"}
+          o,n=rows(old,oldp,"OBSERVED"),rows(new,newp,"OBSERVED")
+          co,cn=rows(old,oldp,"COOLDOWN_OK"),rows(new,newp,"COOLDOWN_OK")
+          assert len(o)==len(n)==len(co)==len(cn)==12 and set(o)==set(n)==set(co)==set(cn)
+          for name in o:
+              prior=o[name]
+              if name in changes:
+                  a,b=changes[name]
+                  assert f"hp_after={a} " in prior
+                  prior=prior.replace(f"hp_after={a} ",f"hp_after={b} ",1)
+              if name in no_injury:
+                  assert "phase=Some(Angry)" in prior
+                  prior=prior.replace("phase=Some(Angry)","phase=Some(Seek)",1)
+              if name in wear:
+                  assert "wear_counter=1 " in prior
+                  prior=prior.replace("wear_counter=1 ","wear_counter=0 ",1)
+              assert prior==n[name],(name,prior,n[name])
+              if name in no_injury:
+                  old_pos="bee_pos=Some(Vec3 { x: 7.4000797, y: 242.504, z: 8.5 })"
+                  new_pos="bee_pos=Some(Vec3 { x: 7.5, y: 242.5, z: 8.5 })"
+                  assert old_pos in co[name] and "second_ray=Some(2.552119)" in co[name]
+                  expected=co[name].replace(old_pos,new_pos,1).replace("second_ray=Some(2.552119)","second_ray=Some(2.6521192)",1)
+                  assert cn[name]==expected,(name,cn[name],expected)
+              else:assert co[name]==cn[name],name
+          for marker in ("OBSERVED","COOLDOWN_OK","COLD_OK"):
+              a,b=rows(olde,ench,marker),rows(newe,ench,marker)
+              assert len(a)==2 and a==b and set(a)=={"sharp-wood-negative","sharp-wood-strength"}
+          print("BEE_MELEE_FIX_OBSERVATION_PAIRS_OK changed_hp=5 changed_anger=3 changed_wear=2 unchanged_plain=7 unchanged_enchanted=2")
+          PY
+      - name: Existing bee App and engine save controls unchanged
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::bee_app_tests -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-existing-app.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/bee-melee-existing-app.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib render::abelhas_qa_app_feed_flower_uma_vez -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-existing-feed.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/bee-melee-existing-feed.log"
+          cargo test --locked --no-default-features --features "$FEATURES" --lib bee:: -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-existing-engine.log"
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/bee-melee-existing-engine.log"
+      - name: Existing natural generation isolation, survival and drop persistence
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-default-features --features "$FEATURES" --lib generation::natural_bees_qa_provenance_common_and_save -- --exact --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-existing-generation.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/bee-melee-existing-generation.log"
+          for target in survival dot_drops_save; do
+            cargo test --locked --no-default-features --features "$FEATURES" --test "$target" -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bee-melee-existing-$target.log"
+            grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/bee-melee-existing-$target.log"
+          done
+          echo 'BEE_MELEE_EXISTING_CONTROLS_OK app=2 engine=1 generation=1 targets=2'
+      - name: Retain native diagnostic text logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bee-melee-fix-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/bee-melee-*.log
+          if-no-files-found: warn
+          retention-days: 7
