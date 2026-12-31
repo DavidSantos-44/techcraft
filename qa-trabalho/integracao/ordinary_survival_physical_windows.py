@@ -715,8 +715,8 @@ def set_difficulty(h,root,on,env,out,label,wanted):
     # Title index 2 = Settings in exact updater-off native menu.
     # Move deliberately one card at a time and verify observed selection.
     observe_title(h,out,label+"-before-settings",0)
-    key(h,40);observe_title(h,out,label+"-settings-card-1",1)
-    key(h,40);observe_title(h,out,label+"-settings-card-2",2)
+    key(h,40);observe_title(h,out,label+"-settings-card-1",1,attempts=32)
+    key(h,40);observe_title(h,out,label+"-settings-card-2",2,attempts=32)
     click_selected_settings_once(h,out,label)
     current=cfg_value(root)
     settings_observe(h,on,env,out,label+"-initial",0,current,attempts=32)

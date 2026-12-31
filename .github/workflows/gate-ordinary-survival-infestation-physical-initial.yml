@@ -41,7 +41,9 @@ jobs:
           physical_r4="88b95ad3f02b4acf5ba600b2dc30842b64d7350f"
           physical_r5="8e6655ac561780c0f4710cc874039baa676864b9"
           physical_r6="87f83ddc14cf707da3a5251175e62b5584c5cab2"
-          assert git("rev-parse","HEAD^").decode().strip()==physical_r6
+          physical_r7="e59314e3a7a60faaea8992afd9974f3181165603"
+          assert git("rev-parse","HEAD^").decode().strip()==physical_r7
+          assert git("rev-parse",physical_r7+"^").decode().strip()==physical_r6
           assert git("rev-parse",physical_r6+"^").decode().strip()==physical_r5
           assert git("rev-parse",physical_r5+"^").decode().strip()==physical_r4
           assert git("rev-parse",physical_r4+"^").decode().strip()==physical_r3
@@ -53,7 +55,8 @@ jobs:
           assert delta=={".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml","qa-trabalho/integracao/ordinary_survival_physical_windows.py"},delta
           assert set(git("diff","--name-only",physical_r4,physical_r5).decode().splitlines())==delta
           assert set(git("diff","--name-only",physical_r5,physical_r6).decode().splitlines())==delta
-          assert set(git("diff","--name-only",physical_r6,"HEAD").decode().splitlines())==delta
+          assert set(git("diff","--name-only",physical_r6,physical_r7).decode().splitlines())==delta
+          assert set(git("diff","--name-only",physical_r7,"HEAD").decode().splitlines())==delta
           paths=set(git("diff","--name-only",parent,"HEAD").decode().splitlines())
           assert paths=={
               ".github/workflows/gate-ordinary-survival-infestation-physical-initial.yml",
@@ -261,7 +264,7 @@ jobs:
           # row 0; the next one was still Settings at the sixth capture
           # after about 6.1s. Extend only the passive post-Escape window.
           # Do not change classification, reissue Escape or relax receipts.
-          r7_py=git("show","HEAD:"+p)
+          r7_py=git("show",physical_r7+":"+p)
           old_title=b'def observe_title(h,out,label,selected):\n    for attempt in range(6):'
           new_title=b'def observe_title(h,out,label,selected,attempts=6):\n    for attempt in range(attempts):'
           old_back=b'    physical_escape_once(h);observe_title(h,out,label+"-back",0)\n'
@@ -301,6 +304,66 @@ jobs:
           else:raise AssertionError("ambiguous extended title bound accepted")
           assert len(trace)==32 and not frames
           print("SURV_PHYSICAL_R7_SETTINGS_ESCAPE_SCOPE_OK exact_r6_parent=1 single_escape_preserved=1 after_escape_passive_attempts=32 other_title_default=6 exact_classifier=1 stub_refusals=2")
+          # R7 physically arrived back at Title at the seventh frame.
+          # Its next single Down was received at the OS, but six passive
+          # frames over about 5.04s still showed the original row 0.
+          # Extend only the two existing dedicated Title arrow arrivals;
+          # neither a repeated input nor a relaxed classifier is allowed.
+          r8_py=git("show","HEAD:"+p)
+          old_card=b'    key(h,40);observe_title(h,out,label+"-settings-card-1",1)\n    key(h,40);observe_title(h,out,label+"-settings-card-2",2)\n'
+          new_card=b'    key(h,40);observe_title(h,out,label+"-settings-card-1",1,attempts=32)\n    key(h,40);observe_title(h,out,label+"-settings-card-2",2,attempts=32)\n'
+          assert r7_py.count(old_card)==1 and r7_py.replace(old_card,new_card)==r8_py
+          r8_mod=ast.parse(r8_py.decode("utf-8"))
+          r8_title=next(n for n in r8_mod.body if isinstance(n,ast.FunctionDef) and n.name=="observe_title")
+          assert ast.dump(r7_title)==ast.dump(r8_title)
+          assert ast.literal_eval(r8_title.args.defaults[-1])==6
+          explicit=[n for n in ast.walk(r8_mod) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="observe_title" and n.keywords]
+          assert len(explicit)==3
+          assert all(len(n.keywords)==1 and n.keywords[0].arg=="attempts" and ast.literal_eval(n.keywords[0].value)==32 for n in explicit)
+          assert {(ast.literal_eval(n.args[2].right),ast.literal_eval(n.args[3])) for n in explicit}=={("-settings-card-1",1),("-settings-card-2",2),("-back",0)}
+          exec(compile(ast.Module(body=[r8_title],type_ignores=[]),"<exact R8 title observer>","exec"),ns)
+          observer=ns["observe_title"]
+          for row in (1,2):
+              frames[:]=[row-1]*6+[row];trace.clear()
+              try:observer("stub-hwnd",pathlib.Path("stub-root"),"stub",row)
+              except AssertionError as exc:assert exc.args==(("actual title row ambiguous","stub",row),)
+              else:raise AssertionError("default Title arrow bound changed")
+              assert len(trace)==6 and frames==[row]
+              frames[:]=[row-1]*6+[row];trace.clear()
+              observer("stub-hwnd",pathlib.Path("stub-root"),"stub",row,attempts=32)
+              assert len(trace)==7 and not frames
+              frames[:]=[None]*32;trace.clear()
+              try:observer("stub-hwnd",pathlib.Path("stub-root"),"stub",row,attempts=32)
+              except AssertionError as exc:assert exc.args==(("actual title row ambiguous","stub",row),)
+              else:raise AssertionError("ambiguous extended Title arrow accepted")
+              assert len(trace)==32 and not frames
+          # Exercise exact R8 controller without Windows input or hardware.
+          # Failure of either passive arrow receipt must prevent a click
+          # or the next Down. Success retains the original full trace.
+          r8_set=next(n for n in r8_mod.body if isinstance(n,ast.FunctionDef) and n.name=="set_difficulty")
+          trace.clear();state.update(row=0,cfg="normal",screen="title");fail[0]=None;title_fail=[None]
+          def title8(h,out,label,selected,attempts=6):
+              assert state["screen"]=="title"
+              trace.append(("title",selected,attempts))
+              if selected==title_fail[0]:raise AssertionError("stub title arrow refused")
+          ctl["observe_title"]=title8
+          exec(compile(ast.Module(body=[r8_set],type_ignores=[]),"<exact R8 settings controller>","exec"),ctl)
+          set8=ctl["set_difficulty"]
+          set8(None,pathlib.Path("stub-root"),None,None,None,"stub","pacifico")
+          assert trace[:6]==[("title",0,6),("key",40),("title",1,32),("key",40),("title",2,32),("click",)]
+          assert trace[-2:]==[("escape",),("title",0,32)]
+          assert trace.count(("key",40))==11 and trace.count(("key",39))==2 and trace.count(("click",))==1
+          start=trace.index(("observe",0,"normal",32))+1
+          expected=[event for row in range(1,10) for event in (("key",40),("observe",row,"normal",32),("cfg","normal"))]
+          assert trace[start:start+len(expected)]==expected and state["cfg"]=="pacifico"
+          for row in (1,2):
+              trace.clear();state.update(row=0,cfg="normal",screen="title");title_fail[0]=row
+              try:set8(None,pathlib.Path("stub-root"),None,None,None,"stub","pacifico")
+              except AssertionError as exc:assert str(exc)=="stub title arrow refused"
+              else:raise AssertionError("stub Title arrow rejection accepted")
+              assert trace[-1]==("title",row,32) and trace.count(("key",40))==row
+              assert ("click",) not in trace and ("escape",) not in trace
+          print("SURV_PHYSICAL_R8_TITLE_ARROW_SCOPE_OK exact_r7_parent=1 two_existing_downs=1 title_arrow_passive_attempts=32 preflight_default=6 exact_classifier=1 stub_observer_refusals=4 stub_controller_refusals=2")
           print("SURV_PHYSICAL_INITIAL_SCOPE_OK exact_native_preflight_parent=1 only_five_new_harness_paths=1 production_and_author_unchanged=1")
           PY
           python -m py_compile qa-trabalho/integracao/ordinary_survival_physical_windows.py
