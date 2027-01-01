@@ -1,0 +1,10 @@
+[package]
+name = "techcraft-ambience"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

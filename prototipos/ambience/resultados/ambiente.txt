@@ -1,0 +1,3 @@
+cargo 1.85.1 (d73d2caf9 2024-12-31)
+model name	: AMD EPYC 9V74 80-Core Processor
+Linux x86_64

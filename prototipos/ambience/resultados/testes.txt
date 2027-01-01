@@ -1,0 +1,35 @@
+   Compiling techcraft-ambience v0.1.0 (prototipos/ambience)
+    Finished `release` profile [optimized] target(s) in 3.89s
+     Running unittests src/lib.rs (target/release/deps/techcraft_ambience-8bd7daf7fc5ffe70)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/campo.rs (target/release/deps/campo-1361f496cf98e8cd)
+
+running 8 tests
+test cache_order_macro_boundary_and_negative_coordinates ... determinismo:77 consultas em ordem inversa, inclusive fronteiras e i32 extremos
+ok
+test filter_time_constants_are_distinct_and_stale_inputs_rejected ... ok
+test moving_front_continuous_through_region ... frente:id=2a6fedc328700274; passo_120s_m=104.5461; chuva_inicial=0.76728; depois_600s=0.03632; max_delta_1s=0.001854
+ok
+test save_replay_without_loaded_chunks_has_exact_continuation ... save:bytes=247; 40 dias descarregados e 40 passos de replay idênticos
+ok
+test seasons_shift_same_slope_at_same_hour ... estacoes:verao_c=25.0381; inverno_c=-2.9483
+ok
+test snow_accumulates_then_melts_coupled_to_heat ... neve:acumulada=0.596293; depois_120s_verao=0.022363; umidade=0.824264
+ok
+test terrain_changes_lee_and_precipitation_phase_at_same_clock ... relevo:barlavento=1.00000; sotavento=0.28623; vale_temp=15.477; vale_chuva=0.76728; pico_temp=-4.941; pico_neve=0.76728; mistura_razao_neve=0.50000
+ok
+test wet_surface_dries_after_front_and_roof_stays_dry ... solo:molhado=0.675063; cobertura=0.000000; seca_240s=0.000715; janela_seca_ms=1570000
+ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests techcraft_ambience
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
